@@ -1,0 +1,3 @@
+Testing and verification
+Run focused tests first, then the relevant integration checks. Record commands
+and outcomes. Hardware tests require explicit operator approval and a safe setup.

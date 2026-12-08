@@ -1,0 +1,4 @@
+Title: replace with a short descriptive title
+Context: describe the problem and constraints.
+Decision: record the decision and alternatives.
+Verification: record evidence and links to external artifacts by URI and SHA-256.

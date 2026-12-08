@@ -1,0 +1,1 @@
+{"ts":"2026-12-07T17:04:00Z","event":"heartbeat","node_id":"linux-workstation","capabilities":["x86_64","linux","docker","tailscale","rust","nix"],"tier":"local-free"}

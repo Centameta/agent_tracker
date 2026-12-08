@@ -1,0 +1,6 @@
+{
+  "node_id": "linux-workstation",
+  "capabilities": ["x86_64", "linux", "docker", "tailscale", "rust", "nix"],
+  "tier": "local-free",
+  "min_free_disk_gb": 1
+}

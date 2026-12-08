@@ -1,0 +1,22 @@
+Control-plane boot protocol
+
+On every pull, read this file. Validate the repository and refresh the node
+probe and local SQLite index before looking for work. Workers publish only to
+their own nodes/<node_id> branch, never to main.
+
+A claim on a node branch is provisional: do not touch the target repository or
+operate hardware until reconciliation has accepted that exact claim into main
+and no competing claim exists. If reconciliation reports a conflict, stop and
+ask an operator to resolve it with append-only events. Renew or abandon a lease
+before it expires; an expired lease must never authorize continued work.
+
+Run python3 scripts/index_state.py dump-brief --task <id> and load every
+referenced .txt project manifest, guideline, skill, and note into context before
+touching a target repository. Follow the project rules and use its target branch.
+For approval-gated tasks, destructive actions, or hardware commands, append an
+awaiting_approval event and wait for explicit human authorization. A claim alone
+is not authorization to run such actions.
+
+Append events only; never edit or delete historical JSONL lines. Store large
+outputs externally with a URI and SHA-256, never credentials. Check cost and
+per-task limits before using paid infrastructure. Stop on validation failures.

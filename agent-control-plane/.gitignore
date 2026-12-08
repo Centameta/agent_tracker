@@ -1,0 +1,11 @@
+*.db
+*.db-*
+*.sqlite*
+__pycache__/
+nodes/*.runtime.*
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx

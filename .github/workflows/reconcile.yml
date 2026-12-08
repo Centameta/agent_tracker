@@ -1,0 +1,217 @@
+name: Reconcile node claim
+
+on:
+  workflow_run:
+    # This separate push-validation workflow must be installed with a
+    # repository policy that prevents node workflows from obtaining write
+    # tokens. A worker-controlled push workflow cannot itself grant trust.
+    workflows: ["Validate control plane"]
+    types: [completed]
+    branches:
+      - 'nodes/**'
+  workflow_dispatch:
+    inputs:
+      node_branch:
+        description: "Node branch to reconcile (nodes/<node-id>)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# GitHub may replace a pending run; this is not a durable queue. A rejected or
+# displaced node must resync and be explicitly submitted again.
+concurrency:
+  group: control-plane-main
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    outputs:
+      base_sha: ${{ steps.check.outputs.base_sha }}
+      node_sha: ${{ steps.check.outputs.node_sha }}
+    steps:
+      - name: Check out trusted main
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch node objects without checking out node code
+        env:
+          NODE_BRANCH: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch || inputs.node_branch }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$NODE_BRANCH" =~ ^nodes/[A-Za-z0-9][A-Za-z0-9._-]*$ ]]
+          git check-ref-format "refs/heads/$NODE_BRANCH"
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags origin \
+            "+refs/heads/$NODE_BRANCH:refs/remotes/origin/reconcile-node"
+
+      - name: Check append-only data and claims
+        id: check
+        env:
+          NODE_BRANCH: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch || inputs.node_branch }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SHA: ${{ github.event.workflow_run.head_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          main_sha=$(git rev-parse HEAD)
+          node_sha=$(git rev-parse refs/remotes/origin/reconcile-node)
+          if [[ "$EVENT_NAME" != workflow_dispatch && "$node_sha" != "$EVENT_SHA" ]]; then
+            echo "Node branch moved since this push" >&2
+            exit 1
+          fi
+          # A current-main ancestor serializes competing claims: after one
+          # wins, every proposal based on the old main must be resubmitted.
+          git merge-base --is-ancestor "$main_sha" "$node_sha"
+          NODE_SHA="$node_sha" MAIN_SHA="$main_sha" python3 - <<'PY'
+          import datetime, importlib.util, json, os, sqlite3, subprocess
+
+          node_sha, main_sha = os.environ["NODE_SHA"], os.environ["MAIN_SHA"]
+          branch = os.environ["NODE_BRANCH"]
+          node = branch.removeprefix("nodes/")
+          nodes = "agent-control-plane/state/nodes.jsonl"
+          tasks = "agent-control-plane/state/tasks.jsonl"
+          log = f"agent-control-plane/logs/{node}.jsonl"
+          allowed = {nodes, tasks, log}
+
+          def git(*args):
+              return subprocess.check_output(["git", *args])
+
+          def old_file(path):
+              result = subprocess.run(["git", "show", f"{main_sha}:{path}"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+              if result.returncode:
+                  if path != log:
+                      raise SystemExit(f"Missing main state file: {path}")
+                  return b""
+              return result.stdout
+
+          changed = set(git("diff", "--name-only", "--no-renames", "-z", main_sha, node_sha).decode().split("\0")) - {""}
+          if not changed or not changed <= allowed:
+              raise SystemExit("Node branch may change only state/nodes.jsonl and state/tasks.jsonl")
+
+          additions = {}
+          for path in changed:
+              old = old_file(path)
+              new = git("show", f"{node_sha}:{path}")
+              if not new.startswith(old) or (old and not old.endswith(b"\n")) or not new.endswith(b"\n"):
+                  raise SystemExit(f"{path} is not append-only JSONL")
+              lines = new[len(old):].splitlines()
+              additions[path] = [json.loads(line) for line in lines]
+              if not all(isinstance(item, dict) for item in additions[path]):
+                  raise SystemExit("Events must be objects")
+
+          heartbeats = additions.get(nodes, [])
+          claims = additions.get(tasks, [])
+          if len(heartbeats) != 1 or heartbeats[0].get("event") != "heartbeat" or heartbeats[0].get("node_id") != node:
+              raise SystemExit("Expected exactly one heartbeat for the branch node")
+          if len(claims) > 1:
+              raise SystemExit("At most one task event may be reconciled per run")
+          if additions.get(log, []) != heartbeats + claims:
+              raise SystemExit("Node audit log must contain the same heartbeat and claim")
+
+          # Only state data is copied into the trusted main checkout. Never
+          # execute a script, action, or hook supplied by the node branch.
+          with open(nodes, "ab") as f:
+              f.write(git("show", f"{node_sha}:{nodes}")[len(old_file(nodes)):])
+          with open(log, "ab") as f:
+              f.write(git("show", f"{node_sha}:{log}")[len(old_file(log)):])
+          if claims:
+              event = claims[0]
+              kind, task_id = event.get("event"), event.get("task_id")
+              if kind not in {"claimed", "claim", "released", "release", "completed", "complete",
+                              "failed", "blocked", "awaiting_approval", "checkpoint"} or event.get("node_id") != node:
+                  raise SystemExit("Unsupported task event or wrong node")
+
+              # Import only the indexer checked out from trusted main and
+              # replay main state in memory before authorizing a task event.
+              spec = importlib.util.spec_from_file_location("trusted_index", "agent-control-plane/scripts/index_state.py")
+              index = importlib.util.module_from_spec(spec)
+              spec.loader.exec_module(index)
+              now = datetime.datetime.now(datetime.timezone.utc)
+              when = index.timestamp(event.get("ts"))
+              if when > now:
+                  raise SystemExit("Future task event")
+              history = [e for e in map(json.loads, old_file(tasks).splitlines()) if e.get("task_id") == task_id]
+              previous = [index.timestamp(e.get("ts")) for e in history]
+              if previous and when < max(previous):
+                  raise SystemExit("Task event predates existing history")
+              db = sqlite3.connect(":memory:")
+              index.replay(db, now)
+              row = db.execute("SELECT status, owner, lease_expires_at, data FROM tasks WHERE task_id = ?", (task_id,)).fetchone()
+              if not row or row[0] == "conflicted":
+                  raise SystemExit("Unknown or conflicted task")
+              status, owner, expiry, data = row
+              task = json.loads(data)
+              if status in {"completed", "cancelled", "canceled"}:
+                  raise SystemExit("Node cannot change a terminal task")
+              if kind in {"claimed", "claim"}:
+                  if event.get("control_plane_sha") != main_sha or event.get("target_branch") != task.get("target_branch"):
+                      raise SystemExit("Invalid claim base or target")
+                  until = index.timestamp(event.get("lease_expires_at"))
+                  if until <= now or until > now + datetime.timedelta(hours=1, minutes=5):
+                      raise SystemExit("Invalid claim lease")
+                  if owner == node:
+                      if until <= index.timestamp(expiry):
+                          raise SystemExit("Renewal must extend the current lease")
+                  else:
+                      selected = index.next_task(db, node, now)
+                      if not isinstance(selected, dict) or selected.get("task_id") != task_id:
+                          raise SystemExit("Claim is not the currently eligible task")
+              elif owner != node or not expiry or index.timestamp(expiry) <= now:
+                  raise SystemExit("Task event requires an active lease owned by this node")
+              if kind in {"completed", "complete"}:
+                  if status in {"blocked", "awaiting_approval"}:
+                      raise SystemExit("Blocked or unapproved task cannot be completed")
+                  if task.get("requires_approval"):
+                      approvals = [index.timestamp(e["ts"]) for e in history if e.get("event") == "approved"]
+                      requests = [index.timestamp(e["ts"]) for e in history if e.get("event") == "awaiting_approval"]
+                      if not approvals or (requests and max(approvals) <= max(requests)):
+                          raise SystemExit("Completion requires a prior human approval on main")
+              db.close()
+              with open(tasks, "ab") as f:
+                  f.write(git("show", f"{node_sha}:{tasks}")[len(old_file(tasks)):])
+          PY
+          python3 agent-control-plane/scripts/validate_repo.py --base "$main_sha"
+          # Verify the validated working tree is exactly the proposed tree.
+          git add -- agent-control-plane/state/nodes.jsonl agent-control-plane/state/tasks.jsonl "agent-control-plane/logs/${NODE_BRANCH#nodes/}.jsonl"
+          cmp <(git diff --cached --binary "$main_sha") <(git diff --binary "$main_sha" "$node_sha")
+          echo "base_sha=$main_sha" >> "$GITHUB_OUTPUT"
+          echo "node_sha=$node_sha" >> "$GITHUB_OUTPUT"
+
+  reconcile:
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
+    needs: validate
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out trusted main
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.validate.outputs.base_sha }}
+          persist-credentials: false
+      - name: Advance main if unchanged
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ needs.validate.outputs.base_sha }}
+          NODE_SHA: ${{ needs.validate.outputs.node_sha }}
+          NODE_BRANCH: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch || inputs.node_branch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # No credentials are persisted in the checkout. The normal push
+          # rejects a race with any writer, including a different coordinator.
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags origin \
+            "+refs/heads/$NODE_BRANCH:refs/remotes/origin/reconcile-node"
+          [[ $(git rev-parse refs/remotes/origin/reconcile-node) == "$NODE_SHA" ]]
+          git -c "http.extraheader=AUTHORIZATION: basic $auth" push \
+            --force-with-lease="refs/heads/main:$BASE_SHA" origin "$NODE_SHA:refs/heads/main"

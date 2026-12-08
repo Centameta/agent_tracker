@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Control plane node specification",
+  "type": "object",
+  "required": ["node_id", "capabilities", "tier"],
+  "properties": {
+    "node_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+    "capabilities": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "tier": {"enum": ["local-free", "cloud-paid"]},
+    "min_free_disk_gb": {"type": "number", "minimum": 0}
+  },
+  "additionalProperties": false
+}

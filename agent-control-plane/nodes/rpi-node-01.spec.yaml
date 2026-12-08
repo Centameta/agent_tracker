@@ -1,0 +1,6 @@
+{
+  "node_id": "rpi-node-01",
+  "capabilities": ["arm64", "linux", "gpio", "spi", "i2c"],
+  "tier": "local-free",
+  "min_free_disk_gb": 1
+}
