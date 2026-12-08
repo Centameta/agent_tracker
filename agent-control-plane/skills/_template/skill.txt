@@ -1,0 +1,4 @@
+Skill: replace with a descriptive name
+Inputs: task brief, project rules, and authorized tools
+Procedure: inspect, plan, implement, verify, and record results.
+Safety: stop for approval before destructive or hardware-affecting actions.

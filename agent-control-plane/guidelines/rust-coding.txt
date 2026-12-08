@@ -1,0 +1,3 @@
+Rust engineering
+Prefer safe Rust and explicit error handling. Isolate and justify unsafe code.
+Format with rustfmt and test behavior and boundary conditions.

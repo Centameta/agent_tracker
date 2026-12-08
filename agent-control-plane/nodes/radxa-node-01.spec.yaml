@@ -1,0 +1,6 @@
+{
+  "node_id": "radxa-node-01",
+  "capabilities": ["arm64", "linux", "canbus", "hardware-hil"],
+  "tier": "local-free",
+  "min_free_disk_gb": 1
+}

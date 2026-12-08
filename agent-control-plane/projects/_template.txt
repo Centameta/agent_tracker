@@ -1,0 +1,6 @@
+target_repo: https://example.invalid/owner/repository
+default_branch: main
+preferred_language: rust
+disallowed_languages: c
+required_guidelines: guidelines/rust-coding.txt, guidelines/testing-verification.txt
+required_skills: skills/_template/skill.txt

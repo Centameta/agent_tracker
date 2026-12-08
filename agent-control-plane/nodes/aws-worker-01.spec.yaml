@@ -1,0 +1,6 @@
+{
+  "node_id": "aws-worker-01",
+  "capabilities": ["x86_64", "linux", "docker", "high-ram", "rust", "nix"],
+  "tier": "cloud-paid",
+  "min_free_disk_gb": 1
+}

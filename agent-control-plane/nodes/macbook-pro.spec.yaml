@@ -1,0 +1,6 @@
+{
+  "node_id": "macbook-pro",
+  "capabilities": ["arm64", "macos", "ollama", "metal", "rust", "nix"],
+  "tier": "local-free",
+  "min_free_disk_gb": 1
+}

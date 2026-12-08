@@ -1,0 +1,3 @@
+Tokenizer architecture
+Keep input decoding separate from tokenization. Cover incremental input and
+malformed markup in tests; do not retain complete documents unnecessarily.

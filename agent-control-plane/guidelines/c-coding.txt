@@ -1,0 +1,3 @@
+C engineering
+Use modern C, explicit ownership, bounded operations, and compiler warnings.
+Check every hardware and allocation failure. Avoid undefined behavior.
