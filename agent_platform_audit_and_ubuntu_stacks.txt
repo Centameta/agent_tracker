@@ -1,0 +1,171 @@
+========================================================================
+AGENT PLATFORM, HARNESS & RUST STACK AUDIT REPORT
+Generated: 2026-12-13
+========================================================================
+
+1. LIST AUDIT: ACCURACY, SYNC GAPS & CORRECTIONS
+------------------------------------------------------------------------
+Overall, both attached lists (gemini-code-1797209753833.txt and
+AGENT-PLATFORM-HARNESS.txt) are largely accurate on core tools and
+major 2026 status shifts:
+- AutoGen: Archived by Microsoft (Nov 2026); users directed to Microsoft
+  Agent Framework.
+- Vibe Kanban: Sunsetting hosted product; transitioning to community-
+  maintained open source.
+- Helicone: In maintenance mode following acquisition by Mintlify
+  (March 2026).
+- Daytona: OSS repository archived at v0.190.0 (AGPL-3.0); Nightona
+  exists as the community fork.
+- Langfuse: Acquired by ClickHouse (Jan 2026); MIT core and self-
+  hosting remain supported.
+
+Discrepancies & corrections found across the two files:
+1) Duplicate entry:
+   - Moltis is listed twice under PERSONAL AI AGENTS & CODING AGENTS
+     in AGENT-PLATFORM-HARNESS.txt.
+2) Missing from gemini-code-1797209753833.txt (present in
+   AGENT-PLATFORM-HARNESS.txt):
+   - Memvid (memvid/memvid with Rust memvid-core, plus AllenDang/memvid-rs)
+   - Northflank (microVM / gVisor sandbox platform)
+3) Misclassified as Rust:
+   - amux (Open330/amux) is listed under RUST-FIRST PLATFORM STACK in
+     AGENT-PLATFORM-HARNESS.txt, even though it is a Python + tmux
+     tool. (workmux, by contrast, is written in Rust.)
+4) Non-software entries mixed into tool lists:
+   - Potluck (aipotluck.org AI directory/scoring site) is listed under
+     Sandboxes.
+   - Omega (VERITAS Omega Agent Trust Lab) is listed under
+     Observability.
+5) License nuance on Emdash:
+   - Emdash Classic is the Apache-2.0 open-source desktop app; Emdash 2.0
+     is early-access commercial/cloud (not open source).
+6) Ubuntu OS incompatibility:
+   - killi is Apple Silicon native only and will not run on local Ubuntu.
+
+
+2. BEST PRACTICES & TOP-LEVEL WORKS BY LAYER
+------------------------------------------------------------------------
+- Coding & Personal Agents:
+  * OpenCode, Codex CLI, Goose (block/goose, MCP-native), OpenHands,
+    OpenClaw (ensure sandboxing is enabled for host tools).
+
+- Orchestration & Multiplexing:
+  * workmux (terminal-first tmux/Zellij + git worktrees)
+  * Emdash Classic (Linux AppImage/DEB GUI + git worktrees + issue sync)
+  * Paseo, Paradev
+  Best practice: Isolate every parallel agent in its own git worktree
+  to prevent branch collisions and uncommitted-file conflicts.
+
+- Sandboxes & Isolated Execution:
+  * Firecracker / Kata Containers, OpenSandbox (AAIF), NVIDIA OpenShell
+    (CNCF), nono, E2B.
+  Best practice: Use microVM or kernel-enforced (Landlock/seccomp)
+  isolation rather than bare host execution or standard Docker
+  containers when agents run untrusted code or hold credentials.
+
+- Observability, Debugging & Evaluation:
+  * Langfuse, Laminar, Opik, OpenLLMetry.
+  Best practice: Standardize on OpenTelemetry-native tracing and
+  genuinely open-source licenses (MIT / Apache-2.0) over restrictive
+  source-available licenses (e.g., ELv2).
+
+- Memory & Knowledge Systems:
+  * Mem0 (multi-scope extraction), Graphiti (bi-temporal KG), Letta
+    (self-editing memory blocks), projectmem (repo-local coding event
+    and failure log).
+
+- Agent Frameworks (Python / TypeScript):
+  * LangGraph (durable checkpointing/HITL), Pydantic AI (type-safe +
+    OTel), Google ADK (polyglot/MCP), Mastra (TypeScript).
+
+
+3. SOLID RUST SOLUTIONS (PRODUCTION-READY PICKS)
+------------------------------------------------------------------------
+- Sandboxes & Security (Rust's strongest layer):
+  * nono (nolabs-ai/nono, Apache-2.0): Unprivileged single-binary
+    kernel sandbox (Landlock/seccomp on Linux) with cryptographic
+    audit logs and file rollback/recovery.
+  * BoxLite (boxlite-ai/boxlite, Apache-2.0): Embeddable Rust microVM
+    runtime spinning up OCI containers in isolated Linux kernels via
+    KVM in <50ms, with checkpoint/fork support.
+  * CubeSandbox (TencentCloud/CubeSandbox, Apache-2.0): RustVMM + KVM
+    microVMs (<60ms cold start, <5MB CoW overhead, E2B-compatible API)
+    for x86_64 Linux.
+  * NVIDIA OpenShell (ai-openshell/openshell, Apache-2.0): CNCF runtime
+    with Rust CLI/SDK, kernel policy enforcement, credential injection,
+    and formal policy-diff verification.
+  * smolvm (libkrun) & Firecracker / Kata Containers: Best for
+    embedding microVMs directly inside a Rust host or orchestrator.
+
+- Multiplexing & Worktrees:
+  * workmux (raine/workmux): Rust CLI pairing tmux/Zellij windows with
+    git worktree isolation, live status sidebar, and one-command merge
+    cleanup.
+  * Prometeu (prometeucorp/prometeu, MIT): Rust desktop app for parallel
+    git worktrees and split-diff code review.
+
+- Coding Agents & Agent Libraries:
+  * Codex CLI (openai/codex) & Goose (block/goose, Apache-2.0):
+    Battle-tested Rust terminal/MCP coding agents.
+  * Rig (0xPlaygrounds/rig) & ADK-Rust (zavora-ai/adk-rust): Top Rust
+    crates for building custom agents (Rig for modular pipelines;
+    ADK-Rust for durable checkpoints and action ledgers).
+  * Moltis (moltis-org/moltis, MIT): Single-binary Rust personal agent
+    server with built-in sandboxing and MCP.
+  * Octomind (muvon/octomind): Strong Landlock/policy-as-code daemon
+    (avoid relying on the closed-source Besydr plugin).
+
+- Observability:
+  * Laminar (lmnr-ai/lmnr, Apache-2.0): Rust OTLP ingestion/API engine
+    backed by ClickHouse and Quickwit with SQL trace querying.
+
+- Memory:
+  * memvid-core / memvid-rs or cortex-memory (redb + HNSW / gRPC):
+    Viable embedded Rust stores, though younger than Python incumbents
+    like Mem0 and Graphiti.
+
+
+4. RECOMMENDED LOCAL UBUNTU CODING-AGENT STACKS
+------------------------------------------------------------------------
+
+A. BEST-PRACTICE LOCAL UBUNTU STACK (PRAGMATIC / POLYGLOT)
+----------------------------------------------------------
+1. Coding Agents:
+   - OpenCode + Codex CLI (or Goose for heavy MCP toolchains)
+2. Parallel Orchestration:
+   - workmux (terminal-first tmux + git worktree)
+   - Alternative GUI: Emdash Classic (AppImage / DEB)
+3. Local Sandbox & Security:
+   - nono (`nono run`) for everyday zero-latency Landlock/seccomp
+     wrapping of CLI agents
+   - OpenSandbox (Docker/Kata mode) when agents run untrusted code,
+     headless browsers, or need an egress credential vault
+4. Memory:
+   - projectmem (repo-local .projectmem/ failure log + MCP)
+   - Mem0 or GBrain for cross-project personal context
+5. Observability:
+   - OpenLLMetry (OTel instrumentation) -> self-hosted Langfuse
+     (Docker Compose + ClickHouse) or Laminar
+
+
+B. SOLID RUST-ALTERNATIVE STACK (LOCAL UBUNTU)
+----------------------------------------------
+1. Coding Agents & Custom Harness:
+   - Off-the-shelf CLIs: Codex CLI + Goose
+   - Custom agent/orchestrator libraries: Rig or ADK-Rust
+2. Parallel Orchestration:
+   - workmux (`cargo install workmux`) for tmux/Zellij + git worktrees
+   - Alternative GUI: Prometeu (native Rust desktop app)
+3. Local Sandbox & Security:
+   - Fast/Unprivileged default: nono (Rust single binary, Landlock +
+     seccomp, cryptographic audit + rollback)
+   - Full Kernel/MicroVM isolation (KVM): BoxLite (sub-50ms embeddable
+     OCI microVMs) or NVIDIA OpenShell (Rust CLI/SDK + policy
+     verification + credential injection)
+4. Memory:
+   - memvid-rs / memvid-core (single-binary semantic store) or
+     cortex-memory (redb + HNSW / gRPC) exposed over MCP
+5. Observability:
+   - Laminar (Rust OTLP ingestion engine + SQL trace queries) fed via
+     OpenTelemetry (`tracing-opentelemetry` / OTLP)
+========================================================================

@@ -1,0 +1,17 @@
+┌──────────────────────────────────────────────────────────────────┐
+│  UI: Terminal (tmux/Zellij) · VS Code (diff/debug) · Web UI      │
+├──────────────────────────────────────────────────────────────────┤
+│  ORCHESTRATION (pick mode by workflow)                           │
+│  • Interactive dev: workmux (git worktrees + tmux panes)         │
+│  • Unattended / CI: ADK-Rust kernel (checkpoints, budgets, OTel) │
+├──────────────────────────────────────────────────────────────────┤
+│  SANDBOX & POLICY: nono (Landlock/Seatbelt + phantom-token proxy)│
+├──────────────────────────────────────────────────────────────────┤
+│  WORKER HARNESS: Codex CLI (primary) · OpenCode (alt/local)      │
+├──────────────────────────────────────────────────────────────────┤
+│  MEMORY & INDEXING                                               │
+│  • projectmem (repo-local decisions & failed-fix warnings via MCP)│
+│  • LSP + ripgrep (live code) · memvid-rs (static PDFs/docs only) │
+├──────────────────────────────────────────────────────────────────┤
+│  OBSERVABILITY: Laminar (OTLP from ADK-Rust + LLM proxy)         │
+└──────────────────────────────────────────────────────────────────┘
