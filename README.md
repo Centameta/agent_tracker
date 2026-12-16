@@ -1,5 +1,17 @@
-# tracker
-This is a tracker repo shared among agents to manage projects and agents with task-node-note based approach.
+# Centameta agent platform
 
-The Git-backed agent control plane and operator guide are in
-[`agent-control-plane/README.txt`](agent-control-plane/README.txt).
+This repository holds the internal coding-agent setup, its Git-backed control
+plane, and future customer agent services. Customer services deploy separately
+and do not depend on the internal tracker at runtime.
+
+- [Roadmap](ROADMAP.md): phases and acceptance criteria for both tracks.
+- [Ubuntu pilot runbook](docs/runbooks/ubuntu-pilot.md): supervised Copilot and
+  private T3 Code setup.
+- [Architecture and security design](docs/architecture/platform-and-security.md):
+  design decisions and options for later phases.
+- [Control-plane operator guide](agent-control-plane/README.txt): node
+  registration, task coordination, and recovery.
+
+Add the first customer service under `services/<service-name>/` when
+implementation begins. Keep credentials, customer data, and runtime logs out of
+Git.
