@@ -111,7 +111,7 @@ RUN set -eu; \
         *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
     curl -fsSL "https://github.com/rustwasm/wasm-pack/releases/download/v${WASM_PACK_VERSION}/wasm-pack-v${WASM_PACK_VERSION}-${wasm_arch}-unknown-linux-musl.tar.gz" \
-        | tar -xz --strip-components=2 -C /usr/local/bin "wasm-pack-v${WASM_PACK_VERSION}-${wasm_arch}-unknown-linux-musl/wasm-pack"; \
+        | tar -xz --strip-components=1 -C /usr/local/bin "wasm-pack-v${WASM_PACK_VERSION}-${wasm_arch}-unknown-linux-musl/wasm-pack"; \
     chmod 0755 /usr/local/bin/wasm-pack
 
 # trunk for the nixy-edge dashboard (Leptos CSR build).
@@ -165,3 +165,5 @@ RUN git --version \
     && wasm-opt --version \
     && python3 -c "import yaml, pytest; print('python ok', yaml.__version__, pytest.__version__)" \
     && mkdocs --version
+
+USER 1000:1000
