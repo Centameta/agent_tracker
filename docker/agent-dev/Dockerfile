@@ -1,0 +1,167 @@
+# syntax=docker/dockerfile:1
+#
+# Centameta agent development image.
+#
+# Extends the Hermes Agent image with the toolchains the Centameta
+# repositories need:
+#   * Rust 1.95.0 (labwired) and 1.98.1 (nixy-edge), plus the embedded and
+#     wasm targets their CI builds for, rustfmt and clippy;
+#   * gh, jq, git-lfs, clang/libclang (bindgen), and the labwired test
+#     dependencies (ngspice, arm-none-eabi, device-tree-compiler);
+#   * wasm-pack, trunk, wasm-opt for the browser/dashboard builds;
+#   * PyYAML and pytest for the CI scripts, and an isolated MkDocs venv for
+#     the labwired docs.
+#
+# Everything here is additive. The base image's ENTRYPOINT, CMD, runtime user
+# and s6 supervision layout are left untouched, so the container starts as
+# the Hermes gateway exactly like the upstream image.
+#
+# Build from the repository root:
+#   docker build -f docker/agent-dev/Dockerfile \
+#     --build-arg BASE_IMAGE=nousresearch/hermes-agent:latest \
+#     -t centameta-agent-dev .
+#
+# See README.md in this directory for the compose equivalent.
+
+# Keep this the same tag the compose file already runs so the rebuild does
+# not silently move to another upstream channel.
+ARG BASE_IMAGE=nousresearch/hermes-agent:latest
+FROM ${BASE_IMAGE}
+
+USER root
+
+# Every version is pinned so a rebuild produces the same toolchain.
+ARG TARGETARCH=amd64
+ARG RUST_DEFAULT_TOOLCHAIN=1.98.1
+ARG RUST_TOOLCHAINS="1.95.0 1.98.1"
+ARG RUST_TARGETS="thumbv6m-none-eabi thumbv7m-none-eabi thumbv7em-none-eabi thumbv7em-none-eabihf thumbv8m.main-none-eabi riscv32i-unknown-none-elf riscv32im-unknown-none-elf riscv32imc-unknown-none-elf wasm32-unknown-unknown"
+ARG GH_VERSION=2.108.0
+ARG WASM_PACK_VERSION=0.13.1
+ARG TRUNK_VERSION=0.22.2
+ARG BINARYEN_VERSION=134
+ARG PYYAML_VERSION=6.0.5
+ARG PYTEST_VERSION=9.2.0
+ARG MKDOCS_MATERIAL_VERSION=9.8.3
+ARG MKDOCS_MERMAID2_VERSION=1.2.3
+
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/cargo/bin:${PATH}
+
+# System packages: C toolchain and headers for -sys crates, clang/libclang
+# for bindgen, the labwired CI test dependencies, and the CLI tools the agent
+# was missing.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential \
+        ca-certificates \
+        clang \
+        curl \
+        device-tree-compiler \
+        gcc-arm-none-eabi \
+        git \
+        git-lfs \
+        jq \
+        libclang-dev \
+        libnewlib-arm-none-eabi \
+        libngspice0 \
+        libssl-dev \
+        less \
+        ngspice \
+        pkg-config \
+        python3-pip \
+        python3-venv \
+        shellcheck \
+        tree \
+        xz-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+# Rust: both pinned toolchains with rustfmt/clippy and every target the two
+# repositories build for. rust-toolchain.toml in each repo picks its own
+# toolchain, so no per-repo rustup override is needed. The container runs as
+# an unprivileged uid (1000 here), so the toolchains and cargo cache are made
+# writable by that user.
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+        | sh -s -- -y --no-modify-path --profile minimal --default-toolchain "${RUST_DEFAULT_TOOLCHAIN}" \
+    && for toolchain in ${RUST_TOOLCHAINS}; do \
+         rustup toolchain install "${toolchain}" --profile minimal \
+             --component rustfmt --component clippy; \
+       done \
+    && rustup default "${RUST_DEFAULT_TOOLCHAIN}" \
+    && for toolchain in ${RUST_TOOLCHAINS}; do \
+         rustup target add --toolchain "${toolchain}" ${RUST_TARGETS}; \
+       done \
+    && chmod -R a+rwX "${RUSTUP_HOME}" "${CARGO_HOME}"
+
+# gh CLI from a pinned release tarball (Debian's package lags behind).
+RUN set -eu; \
+    case "${TARGETARCH}" in \
+        amd64) gh_arch=amd64 ;; \
+        arm64) gh_arch=arm64 ;; \
+        *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${gh_arch}.tar.gz" \
+        | tar -xz --strip-components=2 -C /usr/local/bin "gh_${GH_VERSION}_linux_${gh_arch}/bin/gh"; \
+    chmod 0755 /usr/local/bin/gh
+
+# wasm-pack; v0.13.1 is the version labwired CI's installer pins.
+RUN set -eu; \
+    case "${TARGETARCH}" in \
+        amd64) wasm_arch=x86_64 ;; \
+        arm64) wasm_arch=aarch64 ;; \
+        *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://github.com/rustwasm/wasm-pack/releases/download/v${WASM_PACK_VERSION}/wasm-pack-v${WASM_PACK_VERSION}-${wasm_arch}-unknown-linux-musl.tar.gz" \
+        | tar -xz --strip-components=2 -C /usr/local/bin "wasm-pack-v${WASM_PACK_VERSION}-${wasm_arch}-unknown-linux-musl/wasm-pack"; \
+    chmod 0755 /usr/local/bin/wasm-pack
+
+# trunk for the nixy-edge dashboard (Leptos CSR build).
+RUN set -eu; \
+    case "${TARGETARCH}" in \
+        amd64) trunk_arch=x86_64 ;; \
+        arm64) trunk_arch=aarch64 ;; \
+        *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://github.com/trunk-rs/trunk/releases/download/v${TRUNK_VERSION}/trunk-${trunk_arch}-unknown-linux-gnu.tar.gz" \
+        | tar -xz -C /usr/local/bin trunk; \
+    chmod 0755 /usr/local/bin/trunk
+
+# wasm-opt (Binaryen) for wasm-pack release builds.
+RUN set -eu; \
+    case "${TARGETARCH}" in \
+        amd64) bin_arch=x86_64 ;; \
+        arm64) bin_arch=aarch64 ;; \
+        *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://github.com/WebAssembly/binaryen/releases/download/version_${BINARYEN_VERSION}.a/binaryen-version_${BINARYEN_VERSION}.a-${bin_arch}-linux.tar.gz" \
+        | tar -xz --strip-components=2 -C /usr/local/bin "binaryen-version_${BINARYEN_VERSION}.a/bin/wasm-opt"; \
+    chmod 0755 /usr/local/bin/wasm-opt
+
+# Python modules the repo CI scripts import. `python3` on PATH is the Hermes
+# venv interpreter; pip3 from the bundled toolchain installs into that venv
+# and resolves against its existing packages instead of shadowing them.
+RUN /opt/hermes/tools/python-*/bin/pip3 --python /opt/hermes/.venv/bin/python \
+        install --no-cache-dir "PyYAML==${PYYAML_VERSION}" "pytest==${PYTEST_VERSION}"
+
+# MkDocs toolchain for the labwired docs, in its own venv so it cannot
+# disturb the Hermes environment. The venv bin dir is appended to PATH so
+# `mkdocs` resolves but `python3` still resolves to the Hermes venv.
+RUN /usr/bin/python3 -m venv /opt/docs-venv \
+    && /opt/docs-venv/bin/pip install --no-cache-dir \
+        "mkdocs-material==${MKDOCS_MATERIAL_VERSION}" "mkdocs-mermaid2-plugin==${MKDOCS_MERMAID2_VERSION}"
+ENV PATH="${PATH}:/opt/docs-venv/bin"
+
+# Build-time smoke check: a broken layer fails the build instead of surfacing
+# later inside a task.
+RUN git --version \
+    && gh --version \
+    && jq --version \
+    && rustup show \
+    && cargo --version \
+    && rustc --version \
+    && rustup target list --installed --toolchain 1.95.0 \
+    && rustup target list --installed --toolchain 1.98.1 \
+    && wasm-pack --version \
+    && trunk --version \
+    && wasm-opt --version \
+    && python3 -c "import yaml, pytest; print('python ok', yaml.__version__, pytest.__version__)" \
+    && mkdocs --version
