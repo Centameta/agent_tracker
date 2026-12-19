@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-19",
+  "hermes_version": "1.0.7",
+  "wrappers": [
+    {
+      "name": "pull_drive",
+      "kind": "script",
+      "path": "helpers/scripts/pull_drive.py",
+      "runtime": "/opt/hermes/.venv/bin/python",
+      "purpose": "Mirror the Google Drive Hermes/ folder to a local directory using the existing Hermes Google Drive connector.",
+      "invocation": "/opt/hermes/.venv/bin/python helpers/scripts/pull_drive.py",
+      "read_only_remote": true,
+      "writes": [
+        "$PULL_DRIVE_TARGET",
+        "$PULL_DRIVE_STATE",
+        "$PULL_DRIVE_LOG"
+      ],
+      "env_vars": [
+        "HERMES_HOME",
+        "PULL_DRIVE_ROOT_ID",
+        "PULL_DRIVE_TARGET",
+        "PULL_DRIVE_STATE",
+        "PULL_DRIVE_LOG"
+      ],
+      "used_by": [
+        "cron:173533a81db1"
+      ]
+    },
+    {
+      "name": "preflight_check",
+      "kind": "script",
+      "path": "helpers/scripts/preflight-check.sh",
+      "runtime": "bash",
+      "purpose": "Emit a read-only Markdown pre-flight fact sheet (provider pings, fallback chain, gateway/cron status, repo status).",
+      "invocation": "bash helpers/scripts/preflight-check.sh",
+      "read_only_remote": true,
+      "writes": [],
+      "env_vars": [
+        "HERMES_HOME",
+        "CORALBRICKS_API_KEY",
+        "HERMES_CUSTOM_INFERENCE_CORALBRICKS_AI_893AFC38_API_KEY",
+        "OPENCODE_ZEN_API_KEY"
+      ],
+      "used_by": [
+        "cron:327779e2fa11"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,408 @@
+[
+  {
+    "name": "browser-browser-use",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Browser Use (https://browser-use.com) cloud browser backend. Supports both direct BROWSER_USE_API_KEY and the managed Nous tool gateway. Also powers the 'Nous Subscription' UX flow that bills usage to a Nous subscription."
+  },
+  {
+    "name": "browser-browserbase",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Browserbase (https://browserbase.com) cloud browser backend. Requires BROWSERBASE_API_KEY + BROWSERBASE_PROJECT_ID. Supports stealth, proxies, and keep-alive sessions; auto-falls-back when paid features are unavailable."
+  },
+  {
+    "name": "browser-firecrawl",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Firecrawl (https://firecrawl.dev) cloud browser backend. Requires FIRECRAWL_API_KEY. Distinct from the firecrawl WEB search/extract plugin — the two share an API key but operate on different endpoints."
+  },
+  {
+    "name": "basic",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Dashboard auth provider — username/password (no OAuth IDP). A self-hosted 'just put a password on my dashboard' provider. Activates when dashboard.basic_auth.username plus a password (or password_hash) are configured via config.yaml (canonical surface) or the HERMES_DASHBOARD_BASIC_AUTH_* env vars. Sessions are stateless HMAC-signed tokens minted by the provider; password hashing uses stdlib scrypt (no third-party dependency). Set dashboard.basic_auth.secret for restart-surviving / multi-worker sessions."
+  },
+  {
+    "name": "drain",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Dashboard auth provider — non-interactive shared-bearer-secret for the gateway drain-control endpoint. The first consumer of the generic token-auth capability (supports_token/verify_token). nous-account-service provisions a per-agent unique secret via HERMES_DASHBOARD_DRAIN_SECRET; this provider verifies an inbound Authorization bearer token against it with a constant-time compare and registers /api/gateway/drain as token-authable. Fails CLOSED: a weak/short/low-entropy secret (< 256 bits) is rejected at registration and the endpoint stays disabled. No-op when the env var is unset. Behavioural knobs (scope, min_secret_chars) live under dashboard.drain_auth in config.yaml."
+  },
+  {
+    "name": "nous",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Dashboard auth provider — OAuth 2.0 (authorization-code + PKCE) against Nous Portal. Auto-activates when a client_id is configured via either dashboard.oauth.client_id in config.yaml (canonical surface) or HERMES_DASHBOARD_OAUTH_CLIENT_ID env var (operator override; Portal injects this at Fly.io provisioning). dashboard.oauth.portal_url / HERMES_DASHBOARD_PORTAL_URL are optional and default to https://portal.nousresearch.com."
+  },
+  {
+    "name": "self-hosted",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Dashboard auth provider — generic self-hosted OpenID Connect (authorization-code + PKCE, public client). Works against any conformant OIDC identity provider (Authentik, Keycloak, Zitadel, Authelia, Auth0, Okta, Google, …) via OIDC discovery. Auto-activates when an issuer + client_id are configured, either under dashboard.oauth.self_hosted.{issuer,client_id} in config.yaml (canonical surface) or via the HERMES_DASHBOARD_OIDC_ISSUER + HERMES_DASHBOARD_OIDC_CLIENT_ID env vars (operator override / secret injection). Scopes default to 'openid profile email'. Verifies the OIDC ID token (RS256/ES256) against the discovered jwks_uri."
+  },
+  {
+    "name": "session-token",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Dashboard auth provider — the deployment session token (HERMES_DASHBOARD_SESSION_TOKEN, including the file:<path> form the Nix modules render) as a first-class gated-mode credential. verify_session constant-time-compares the presented Authorization: Bearer / /api/ws ?token= credential against the provisioned token, so a token-only deployment satisfies the auth gate without basic-auth or OAuth — the shape the Desktop's 'Session token' remote-gateway field always promised. Not an interactive login: no login-page button, no cookies, no refresh (rotation is redeploying the secret). Disable with dashboard.session_token_auth.enabled: false."
+  },
+  {
+    "name": "default",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Default delegation strategy: every delegate_task subagent follows the delegation section of config.yaml (delegation.provider / model / base_url ...), else inherits the parent's model and credentials."
+  },
+  {
+    "name": "deepinfra",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "DeepInfra image generation backend (FLUX, Qwen-Image, …) via OpenAI-compatible /v1/images/generations. Catalog discovered live from api.deepinfra.com."
+  },
+  {
+    "name": "fal",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "FAL.ai image generation backend (flux-2-klein, flux-2-pro, nano-banana-3, nano-banana-2, nano-banana-pro, gpt-image-2, recraft-v3, etc.)."
+  },
+  {
+    "name": "krea",
+    "version": "1.1.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Krea image generation backend: Krea 3 (generates and edits) and Krea 2 Medium, Large and Medium Turbo. Direct KREA_API_KEY or managed Nous Subscription gateway."
+  },
+  {
+    "name": "meta-ai-image-gen",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Meta Model API image generation backend (muse-image). OpenAI-compatible /v1/images/generations. Saves images to $HERMES_HOME/cache/generated/images/."
+  },
+  {
+    "name": "openai",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "OpenAI image generation backend (GPT Image 2 and GPT Image 2.5 Flare/Sunburst). Saves generated images to $HERMES_HOME/cache/generated/images/."
+  },
+  {
+    "name": "openai-codex",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "OpenAI image generation backed by ChatGPT/Codex OAuth (gpt-image-2 via the native Codex images/generations and images/edits endpoints). Saves generated images to $HERMES_HOME/cache/generated/images/."
+  },
+  {
+    "name": "openrouter",
+    "version": "1.1.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "OpenRouter + Nous Portal image generation. Chat-completions image output (reference-grounded) plus OpenRouter's Dedicated Image API (/images/generations) for gpt-image-2, Krea 2, Qwen Image 3 Pro, MAI-Image-2.5 and Grok Imagine — exact per-model aspect ratios, resolution/quality/background/seed/n, up to 16 reference images. Text-to-image and image-to-image."
+  },
+  {
+    "name": "xai",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "xAI image generation backend (grok-imagine-image). Text-to-image."
+  },
+  {
+    "name": "a2a-platform",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "A2A (Agent-to-Agent) protocol v1.0 support for Hermes Agent — both directions of the open Linux Foundation standard for inter-agent communication.\nOUTBOUND (client tools): a2a_discover, a2a_call, a2a_list, a2a_history, and a2a_orchestrate let the agent fetch another agent's Agent Card and send it tasks over JSON-RPC — works with any A2A-compliant peer (Hermes, LangChain, CrewAI, Google ADK, OpenClaw, ...).\nINBOUND (platform adapter): exposes Hermes as an A2A-discoverable agent. An Agent Card is served at /.well-known/agent-card.json (v1.0 canonical path; legacy agent.json also answers) and incoming tasks are routed into the agent's live gateway session like any other platform — so the agent that replies is the same one talking to its user, with full memory and context, not a throwaway clone.\nSecurity is on by default: no bearer token configured => localhost-only bind. Inbound task text passes through prompt-injection filters; outbound text is scrubbed of credential-shaped strings; every exchange is audit-logged and persisted to disk outside the context-compaction pipeline so conversations survive compaction and restarts.\nPure stdlib transport (http.server + urllib) — no a2a-sdk dependency required.\n"
+  },
+  {
+    "name": "bluebubbles-platform",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "BlueBubbles (Apple iMessage) gateway adapter for Hermes Agent. Talks to a local BlueBubbles macOS server: outbound sends over its REST API, inbound messages via a registered webhook listener. Supports media attachments, typing indicators, read receipts and tapbacks (Private API helper), group wake-word gating, and home-channel cron delivery.\n"
+  },
+  {
+    "name": "buzz-platform",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Buzz gateway adapter for Hermes Agent. Connects to a Buzz community relay (Block's open-source human+agent collaboration platform built on Nostr) and relays messages between channels/DMs and the Hermes agent. Relay operations shell out to the buzz CLI binary (JSON in/out); verified inbound media uses Hermes' bundled HTTP client.\n"
+  },
+  {
+    "name": "discord-platform",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Discord gateway adapter for Hermes Agent. Connects to Discord via the discord.py library and relays messages between Discord guilds/DMs and the Hermes agent. Supports voice mode, slash commands, free-response channels, role-based DM auth, threads, reactions, and channel skill bindings.\n"
+  },
+  {
+    "name": "email-platform",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Email gateway adapter for Hermes Agent. Polls an IMAP mailbox for inbound messages and replies over SMTP, relaying email threads to and from the Hermes agent.\n"
+  },
+  {
+    "name": "google_chat-platform",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Google Chat gateway adapter for Hermes Agent. Connects through authenticated HTTP callbacks or an optional Cloud Pub/Sub pull subscription for inbound events, and uses the Google Chat REST API for outbound messages. Native file attachments are delivered via per-user OAuth (each user runs /setup-files once in their own DM).\n"
+  },
+  {
+    "name": "irc-platform",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "IRC gateway adapter for Hermes Agent. Connects to an IRC server and relays messages between an IRC channel (or DMs) and the Hermes agent.  No external dependencies — uses Python's stdlib asyncio for the IRC protocol.\n"
+  },
+  {
+    "name": "line-platform",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "LINE Messaging API gateway adapter for Hermes Agent. Runs an aiohttp webhook server that receives LINE webhook events (with HMAC-SHA256 signature verification) and relays messages between LINE chats (1:1, groups, rooms) and the Hermes agent. Outbound replies prefer the free reply token and fall back to the metered Push API when the token has expired or is absent. Slow LLM responses surface a Template Buttons postback bubble so the user can fetch the answer with a fresh reply token (free) once it's ready.\n"
+  },
+  {
+    "name": "matrix-platform",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Matrix gateway adapter for Hermes Agent. Connects to a Matrix homeserver via mautrix (with optional E2EE) and relays messages between Matrix rooms/DMs and the Hermes agent. Supports threads, HTML/markdown rendering, native media uploads, mention gating, free-response rooms, and per-room allowlists.\n"
+  },
+  {
+    "name": "mattermost-platform",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Mattermost gateway adapter for Hermes Agent. Connects to a self-hosted or cloud Mattermost instance via the v4 REST API + WebSocket event stream and relays messages between Mattermost channels/DMs and the Hermes agent. Supports thread-mode replies, native file uploads, channel-scoped allowlists, and home-channel cron delivery.\n"
+  },
+  {
+    "name": "ntfy-platform",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "ntfy push-notification gateway adapter for Hermes Agent. Subscribes to a topic on ntfy.sh or any self-hosted ntfy server via HTTP streaming, and publishes replies via HTTP POST. Lightweight — no external SDK, only httpx (already a Hermes dependency).\nntfy has no native user-identity primitive; the adapter treats each topic as a single trusted channel and never derives user identity from publisher-controlled fields. Use a private topic + read token for any real trust boundary.\n"
+  },
+  {
+    "name": "photon-platform",
+    "version": "0.3.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Photon Spectrum gateway adapter for Hermes Agent. Connects to iMessage (and other Spectrum interfaces) through Photon's managed Spectrum platform. Both directions run over the `spectrum-ts` SDK's long-lived gRPC stream via a small supervised Node sidecar — inbound messages arrive on the SDK's `app.messages` stream (no webhook, no public URL, no signing secret), and outbound messages are sent over the same sidecar.\nThe plugin ships with a `hermes photon` CLI for the one-time device login + project + user setup. Runtime credentials are written to ``~/.hermes/.env`` (``PHOTON_PROJECT_ID`` = the Spectrum project id, ``PHOTON_PROJECT_SECRET``) like every other channel, with management metadata (device token, dashboard project id) in ``~/.hermes/auth.json``. Photon's free shared-line model lets users get started without a paid plan.\n"
+  },
+  {
+    "name": "raft-platform",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Raft gateway adapter for Hermes Agent. Connects to a Raft workspace as an external agent via a local wake-channel bridge. The adapter starts a loopback HTTP endpoint that receives content-free wake hints from the bridge, then injects them into the Hermes gateway session pipeline. The agent reads and sends messages through the Raft CLI — the adapter never touches message bodies or delivery cursors.\n"
+  },
+  {
+    "name": "signal-platform",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Signal gateway adapter for Hermes Agent via a signal-cli daemon in HTTP mode (SSE inbound, JSON-RPC 2.0 outbound). Supports DMs, allowlisted groups, attachments, reactions and home-channel cron delivery. Phone numbers are treated as PII in logs.\n"
+  },
+  {
+    "name": "simplex-platform",
+    "version": "1.1.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "SimpleX Chat gateway adapter for Hermes Agent. Connects to a local simplex-chat daemon via WebSocket and relays messages between SimpleX contacts/groups and the Hermes agent. SimpleX is decentralised and assigns no persistent user IDs — every contact is an opaque internal ID generated at connection time, making it one of the most private messengers available.\n"
+  },
+  {
+    "name": "slack-platform",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Slack gateway adapter for Hermes Agent. Connects to Slack via slack-bolt in Socket Mode and relays messages between Slack channels/DMs and the Hermes agent. Supports slash commands, threads, mrkdwn rendering, approval blocks, free-response channels, mention gating, and channel skill bindings.\n"
+  },
+  {
+    "name": "sms-platform",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "SMS gateway adapter for Hermes Agent via Twilio. Sends and receives SMS through the Twilio REST API + inbound webhook, relaying texts between phone numbers and the Hermes agent. Markdown is stripped to plain text.\n"
+  },
+  {
+    "name": "teams-platform",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Microsoft Teams gateway adapter for Hermes Agent. Connects to Microsoft Teams via the Bot Framework and relays messages between Teams chats (personal DMs, group chats, channel posts) and the Hermes agent. Supports Adaptive Card approval prompts.\n"
+  },
+  {
+    "name": "telegram-platform",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Telegram gateway adapter for Hermes Agent. Connects to Telegram via python-telegram-bot and relays messages between Telegram chats/groups/topics and the Hermes agent. Supports threads/topics, streaming edits, native media, inline keyboards, slash commands, fallback network transport (direct-IP failover), notification modes, mention gating, and per-user/chat allowlists.\n"
+  },
+  {
+    "name": "whatsapp-platform",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "WhatsApp gateway adapter for Hermes Agent. Connects to WhatsApp via a local Node.js bridge (WhatsApp Web client) over an HTTP API and relays messages between WhatsApp chats and the Hermes agent. Supports DM/group policies, mention gating, free-response chats, and per-user allowlists.\n"
+  },
+  {
+    "name": "whatsapp_cloud-platform",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "WhatsApp Business Cloud API adapter for Hermes Agent. Connects to WhatsApp via Meta's official Cloud API (Business account and a public webhook URL required, token-based auth): Graph API for outbound, an aiohttp webhook receiver with X-Hub-Signature-256 verification for inbound. Supports text, media (image/video/audio/document), voice notes, interactive buttons, and DM allowlists. Complements the Baileys bridge (whatsapp) plugin; both share WhatsAppBehaviorMixin.\n"
+  },
+  {
+    "name": "deepinfra",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "DeepInfra video generation (text-to-video & image-to-video) via the OpenAI-compatible /v1/openai/videos endpoint. Catalog discovered live from api.deepinfra.com."
+  },
+  {
+    "name": "fal",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "FAL.ai video generation backend. Multi-model — Veo 3.1, Kling, Pixverse — covering text-to-video and image-to-video via fal_client's queue API."
+  },
+  {
+    "name": "openrouter",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "OpenRouter video generation backend. Every generative model on the /api/v1/videos API (Veo, Sora, Kling, Seedance, Wan, Hailuo, Grok Imagine, FLUX Video, …) — text-to-video, image-to-video and reference-to-video; catalog and per-model limits discovered live."
+  },
+  {
+    "name": "xai",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "xAI Grok Imagine video generation backend. Supports text-to-video, image-to-video, reference-to-video, video editing, video extension, and stored public URLs via the xAI async videos API."
+  },
+  {
+    "name": "web-brave-free",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Brave Search (free tier) — web search via Brave's Data-for-Search API. Requires BRAVE_SEARCH_API_KEY (free signup at https://brave.com/search/api/, 2k queries/month)."
+  },
+  {
+    "name": "web-ddgs",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "DuckDuckGo web search via the ddgs Python package — no API key required. Install with `pip install ddgs`."
+  },
+  {
+    "name": "web-exa",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Exa web search and content extraction. Requires EXA_API_KEY — sign up at https://exa.ai."
+  },
+  {
+    "name": "web-firecrawl",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Firecrawl web search + content extraction. Supports keyless cloud, direct API, and Nous-hosted tool-gateway routing for subscribers."
+  },
+  {
+    "name": "web-keenable",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Keenable web search + page fetch (independent web index for AI apps). Works keyless on Keenable's free tier as part of the default rotation; set KEENABLE_API_KEY for higher limits — https://keenable.ai."
+  },
+  {
+    "name": "web-openai-native",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "OpenAI native web search — declares the Responses API server-side ``web_search`` built-in instead of running a client-side search. Requires the Codex Responses transport plus openai-codex OAuth (``hermes auth add openai-codex``)."
+  },
+  {
+    "name": "web-parallel",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Parallel.ai web search + content extraction. Search returns objective-tuned results; extract uses the async SDK for parallel page fetches. Requires PARALLEL_API_KEY — sign up at https://parallel.ai."
+  },
+  {
+    "name": "web-perplexity",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Perplexity Search API web search and query-relevant page snippets. Requires PERPLEXITY_API_KEY — get one at https://www.perplexity.ai/account/api."
+  },
+  {
+    "name": "web-searxng",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "SearXNG web search — free, self-hosted, privacy-respecting metasearch engine. Requires SEARXNG_URL pointing at your instance."
+  },
+  {
+    "name": "web-tavily",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "Tavily web search + extract. Opt-in keyless via hermes tools; set TAVILY_API_KEY for higher limits — https://app.tavily.com/home."
+  },
+  {
+    "name": "web-xai",
+    "version": "1.0.0",
+    "status": "enabled",
+    "source": "bundled",
+    "description": "xAI Web Search — search the web via Grok's agentic web_search tool (Responses API). Requires xAI Grok OAuth (via `hermes auth`) or XAI_API_KEY (https://x.ai)."
+  },
+  {
+    "name": "google",
+    "version": "1.1.1",
+    "status": "enabled",
+    "source": "catalog:official@4ddf7c2c",
+    "description": "Google Gemini (Google AI Ultra plan and Gemini API key)"
+  },
+  {
+    "name": "hermes-mobile-app-connector",
+    "version": "2.0.3",
+    "status": "enabled",
+    "source": "catalog:official@b9edfe2e",
+    "description": "Push notifications (APNs and FCM through a push relay, with encrypted previews and Live Activity snapshots) and paired mobile device capabilities (Calendar, Reminders, Health, Contacts, location, alarms and timers) for the Hermes Agent mobile apps."
+  },
+  {
+    "name": "memory-wiki",
+    "version": "1.1.4",
+    "status": "enabled",
+    "source": "catalog:official@a2cd37a6",
+    "description": "Memory Wiki dashboard tab and opt-in native Desktop page: browsable subject pages and daily logs derived from local session history, plus a read-only Persistent Memory audit panel (MEMORY.md / USER.md)."
+  },
+  {
+    "name": "qqbot",
+    "version": "2.0.1",
+    "status": "enabled",
+    "source": "catalog:official@a2cd37a6",
+    "description": "QQ Bot gateway adapter for Hermes Agent on the official QQ Bot API v2. WebSocket gateway for inbound DMs, group and guild chats, REST for outbound text and native media, voice transcription, scan-to-configure setup and home-channel cron delivery. Formerly built into Hermes core.\n"
+  },
+  {
+    "name": "weixin",
+    "version": "2.0.2",
+    "status": "enabled",
+    "source": "catalog:official@53b5b5b5",
+    "description": "Weixin (personal WeChat) gateway adapter for Hermes Agent over Tencent's iLink Bot API. Long-polls getupdates for inbound messages, echoes each peer's context_token on replies, and moves media through the AES-128-ECB encrypted CDN. `hermes gateway setup` performs the iLink QR login. Formerly built into Hermes core.\n"
+  }
+]

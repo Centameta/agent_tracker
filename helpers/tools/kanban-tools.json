@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-19",
+  "toolset": "kanban",
+  "note": "Available to dispatched board workers; CLI default lists the kanban toolset as disabled. task_id defaults to the worker's HERMES_KANBAN_TASK when omitted.",
+  "tools": [
+    {
+      "name": "kanban_show",
+      "purpose": "Read a task's full state: body, assignee, parents/handoffs, attempts, comments, events, worker_context.",
+      "required": [],
+      "optional": ["task_id", "board"]
+    },
+    {
+      "name": "kanban_comment",
+      "purpose": "Append a durable comment to a task thread (also used for hotspot flags).",
+      "required": ["task_id", "body"],
+      "optional": ["board"]
+    },
+    {
+      "name": "kanban_complete",
+      "purpose": "Mark the task done with a structured handoff (summary, metadata, result, created_cards, artifacts).",
+      "required": [],
+      "optional": ["task_id", "summary", "metadata", "result", "created_cards", "artifacts", "board"]
+    },
+    {
+      "name": "kanban_create",
+      "purpose": "Create a task, optionally as a child of current/parent tasks with an explicit assignee.",
+      "required": ["title", "assignee"],
+      "optional": ["body", "parents", "priority", "workspace_kind", "workspace_path", "project", "skills", "triage", "idempotency_key", "initial_status", "completion_contract", "goal_mode", "goal_max_turns", "max_runtime_seconds", "model", "provider", "board"]
+    },
+    {
+      "name": "kanban_block",
+      "purpose": "Stop work and surface a blocker with kind: dependency, needs_input, capability, or transient.",
+      "required": ["reason"],
+      "optional": ["kind", "task_id", "board"]
+    },
+    {
+      "name": "kanban_heartbeat",
+      "purpose": "Signal liveness during long operations (required at least hourly for >1h tasks).",
+      "required": [],
+      "optional": ["note", "task_id", "board"]
+    },
+    {
+      "name": "kanban_link",
+      "purpose": "Add a parent -> child dependency edge after both tasks exist.",
+      "required": ["parent_id", "child_id"],
+      "optional": ["board"]
+    },
+    {
+      "name": "kanban_request_review",
+      "purpose": "Hand a finished, self-verified task to a human or reviewer profile without blocking.",
+      "required": ["summary"],
+      "optional": ["metadata", "reviewer", "artifacts", "task_id", "board"]
+    },
+    {
+      "name": "kanban_request_changes",
+      "purpose": "Reviewer verdict: send the task back to the implementer with required changes.",
+      "required": ["reason"],
+      "optional": ["task_id", "board"]
+    },
+    {
+      "name": "kanban_attach",
+      "purpose": "Attach a file to a task from base64 content (25 MB cap).",
+      "required": ["filename", "content_base64"],
+      "optional": ["content_type", "task_id", "board"]
+    },
+    {
+      "name": "kanban_attach_url",
+      "purpose": "Attach a file to a task by http(s) URL (server-side fetch, 25 MB cap).",
+      "required": ["url"],
+      "optional": ["filename", "content_type", "task_id", "board"]
+    },
+    {
+      "name": "kanban_attachments",
+      "purpose": "List a task's attached files with absolute on-disk paths, sizes, and uploader.",
+      "required": [],
+      "optional": ["task_id", "board"]
+    }
+  ]
+}

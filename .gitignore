@@ -1,1 +1,56 @@
+# --- OS / editor ---------------------------------------------------------
 .DS_Store
+
+# --- Secrets & credentials (never commit) --------------------------------
+.env
+.env.*
+*.env
+*.env.*
+!.env.example
+!.env.sample
+!*.env.example
+
+# Private keys, certificates, credential stores
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.ppk
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
+.ssh/
+
+# Hermes / tool credential files
+auth.json
+credentials.json
+credentials*.json
+*secret*.json
+*token*.json
+service-account*.json
+secrets/
+.credentials/
+
+# --- Runtime / generated output ------------------------------------------
+# helpers/ holds versioned scripts, templates and manifests only.
+helpers/runtime/
+helpers/state/
+helpers/logs/
+helpers/output/
+helpers/cache/
+helpers/downloads/
+helpers/drive/
+helpers/tmp/
+*.log
+*.tmp
+*.part-*
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Local mirror of the Drive pull script defaults (target/state/log dirs)
+hermes_one/

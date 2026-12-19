@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-19",
+  "auth_backend": "Nous Portal hosted connectors",
+  "connectors": [
+    {
+      "name": "googledrive",
+      "display_name": "Google Drive",
+      "status": "connected",
+      "transport": "hosted",
+      "auth": "oauth2",
+      "token_storage": "external (Nous Portal; never in this repository)",
+      "required_permissions": [
+        "drive.files.list",
+        "drive.files.get",
+        "drive.files.export",
+        "drive.files.create",
+        "drive.files.update",
+        "drive.files.move",
+        "drive.files.rename"
+      ],
+      "operations_used": [
+        "FIND_FILE",
+        "DOWNLOAD_FILE",
+        "CREATE_FOLDER",
+        "CREATE_FILE_FROM_TEXT",
+        "EDIT_FILE",
+        "UPDATE_FILE_PUT",
+        "MOVE_FILE",
+        "GET_FILE_METADATA"
+      ],
+      "env_vars": []
+    }
+  ]
+}
