@@ -27,39 +27,39 @@ Additional workers, NATS, microVM selection, a custom credential proxy, extra se
 ## Core principles
 
 1. **Workers never receive production credentials.** Use disposable test data and approved, scoped authentication in the pilot. For later workloads that require protected tool credentials, test a broker or scoped service outside the worker boundary before introducing real secrets.
-2. **One container per agent, one project folder each.** No shared folders between agents, and never mount the Docker socket inside a container.  
-3. **Limit the network.** Each agent can reach only the sites it needs. Nothing else goes out.  
-4. **Humans approve risky actions.** Protect the main branch. Deleting data, spending money, sending email as the company, or widening an agent's permissions all need your sign-off.  
-5. **Cap the damage.** Every agent has a spending cap, an action log, and a kill switch.  
+2. **One container per agent, one project folder each.** No shared folders between agents, and never mount the Docker socket inside a container.
+3. **Limit the network.** Each agent can reach only the sites it needs. Nothing else goes out.
+4. **Humans approve risky actions.** Protect the main branch. Deleting data, spending money, sending email as the company, or widening an agent's permissions all need your sign-off.
+5. **Cap the damage.** Every agent has a spending cap, an action log, and a kill switch.
 6. **Stronger walls for risky work only.** Untrusted code, unknown repositories and unattended runs go into a microVM, where each run gets its own kernel. Trusted code in your own repos can stay in Docker.
 
 ## Per-agent checklist
 
 For every new agent, write a small config file in the repo that answers these:
 
-* Name and role: what is this agent for?  
-* Project folder: the one folder it may read and write.  
-* Model: which model and which provider.  
-* Credentials: which placeholder tokens it gets, and which real destinations each may reach.  
-* Network allowlist: the sites it may contact.  
-* Spending cap: daily and monthly limits.  
-* Approval rules: which actions pause for a human.  
-* Trust level: trusted code in Docker, or untrusted code in a microVM.  
+* Name and role: what is this agent for?
+* Project folder: the one folder it may read and write.
+* Model: which model and which provider.
+* Credentials: which placeholder tokens it gets, and which real destinations each may reach.
+* Network allowlist: the sites it may contact.
+* Spending cap: daily and monthly limits.
+* Approval rules: which actions pause for a human.
+* Trust level: trusted code in Docker, or untrusted code in a microVM.
 * Logs: where its full log lives, plus a short daily digest.
 
 ## Secrets rules
 
-* No secrets in the repository, ever. Not in config files, not in examples.  
-* Each server holds its own keys, stored on that server only.  
-* Business accounts only, with two-factor authentication.  
+* No secrets in the repository, ever. Not in config files, not in examples.
+* Each server holds its own keys, stored on that server only.
+* Business accounts only, with two-factor authentication.
 * Rotate keys on a schedule, and immediately if an agent misbehaves.
 
 ## Portable setup: the big picture
 
 The goal is a system you can rebuild on any machine, in any country, by cloning one repository and running one setup script. Three things stay separate, and keeping them separate is what makes it portable and safe.
 
-1. **The blueprint lives in Git.** The repository holds agent configs, project definitions, setup scripts, and documentation. It never holds secrets. If every machine died, the blueprint survives on GitHub.  
-2. **Live coordination lives on a hub.** One always-on machine, currently the Ubuntu laptop, keeps devices in sync in real time, so nothing waits on a five-minute Git poll.  
+1. **The blueprint lives in Git.** The repository holds agent configs, project definitions, setup scripts, and documentation. It never holds secrets. If every machine died, the blueprint survives on GitHub.
+2. **Live coordination lives on a hub.** One always-on machine, currently the Ubuntu laptop, keeps devices in sync in real time, so nothing waits on a five-minute Git poll.
 3. **Secrets live on each machine only.** Every server keeps its own keys, in its own secure store, and never copies them elsewhere.
 
 ### Roles of each device
@@ -89,13 +89,13 @@ Customer services share this source repository, not the internal tracker runtime
 
 This is a future hub bootstrap, not the A2 setup. Document the pilot steps first. If a repeatable hub setup becomes necessary, its script must be safe to run twice and work on a blank Ubuntu install. In order:
 
-1. Install the base tools: Git, Docker, and Tailscale.  
-2. Join the private network and give the machine a unique node name.  
-3. Clone the repository.  
-4. Ask for this machine's keys and store them in the local secure store, never in the repo.  
-5. Start the credential proxy, so agents only ever see placeholder tokens.  
-6. Start the agent containers listed in this node's file.  
-7. Run a self-test: each agent reaches only its allowed destinations, and its spending cap and kill switch respond.  
+1. Install the base tools: Git, Docker, and Tailscale.
+2. Join the private network and give the machine a unique node name.
+3. Clone the repository.
+4. Ask for this machine's keys and store them in the local secure store, never in the repo.
+5. Start the credential proxy, so agents only ever see placeholder tokens.
+6. Start the agent containers listed in this node's file.
+7. Run a self-test: each agent reaches only its allowed destinations, and its spending cap and kill switch respond.
 8. Report success or failure to the operator and record it locally.
 
 Moving to a new laptop, job, or country then means steps 1 to 8 again, plus restoring the latest backup if you want the old agent memory.
@@ -114,10 +114,10 @@ The roadmap you already have covers levels 2 and 3 in detail. Treat its newer sa
 
 ## Sync and backups
 
-* Devices pull from the hub over Tailscale. The hub does not push into other machines.  
-* Git stays the source of truth for the blueprint. Do not edit agent configs only on the hub without committing them.  
-* Back up agent memory and logs from the hub to encrypted storage on a schedule, and test a restore at least once.  
-* Keep full logs on the machine and send only short daily digests, with the log name, size, and a count of errors or odd actions.  
+* Devices pull from the hub over Tailscale. The hub does not push into other machines.
+* Git stays the source of truth for the blueprint. Do not edit agent configs only on the hub without committing them.
+* Back up agent memory and logs from the hub to encrypted storage on a schedule, and test a restore at least once.
+* Keep full logs on the machine and send only short daily digests, with the log name, size, and a count of errors or odd actions.
 * Keep a printed or offline copy of the recovery steps, since the hub may be the machine you cannot reach.
 
 ## Phased plan
@@ -140,14 +140,14 @@ MQTT alone is the weaker fit. It was built for large fleets of simple, intermitt
 ### What goes over the bus
 
 * Task updates: task ID, status, and a reference to the result. A notification never authorizes execution.
-* Heartbeats: every agent reports in on a schedule.  
+* Heartbeats: every agent reports in on a schedule.
 * Alerts: errors, spending jumps, and approval requests. Choose an operator notification channel only when needed.
 * Never secrets. Keys stay in each machine's secure store and the credential proxy.
 
 ### Bus rules
 
-* One identity per agent, with permission to publish and subscribe only on its own subjects.  
-* The hub holds no keys to other machines.  
+* One identity per agent, with permission to publish and subscribe only on its own subjects.
+* The hub holds no keys to other machines.
 * Messages carry a task id, an agent name, and a timestamp, so every action can be traced in the log.
 
 ## Recovery, monitoring and cost safety nets
@@ -170,9 +170,9 @@ Multi-agent coordination is a distributed systems problem, not a model problem. 
 
 1. **Pull, don't push.** Workers pull work as capacity becomes available. A messaging broker can report status, but it does not grant claims.
 2. **Claim before working.** Under the [tracker protocol](../../agent-control-plane/AGENTS.txt), workers wait until their exact claim is reconciled uncontested on main before touching the target repo. Stop at lease expiry.
-3. **Make tasks safe to repeat.** A retry after a crash must not duplicate work, send a message twice, or spend money twice.  
-4. **Split the work so agents do not overlap.** Freeze shared interfaces first. Give each agent its own slice of the codebase, in its own Git worktree or branch, so no two agents edit the same files mid-task.  
-5. **Humans own boundaries and verification.** You set the goals, the limits, and the approvals. Agents do the implementation inside those limits. Review the merged result, and require sign-off before anything reaches the main branch.  
+3. **Make tasks safe to repeat.** A retry after a crash must not duplicate work, send a message twice, or spend money twice.
+4. **Split the work so agents do not overlap.** Freeze shared interfaces first. Give each agent its own slice of the codebase, in its own Git worktree or branch, so no two agents edit the same files mid-task.
+5. **Humans own boundaries and verification.** You set the goals, the limits, and the approvals. Agents do the implementation inside those limits. Review the merged result, and require sign-off before anything reaches the main branch.
 6. **Watch everything.** Every task has an id, an owner, a start time, and a result in the log. Alert when a queue grows, an agent goes silent, or throughput drops.
 
 ### Suggested starting lineup
@@ -186,10 +186,10 @@ Multi-agent coordination is a distributed systems problem, not a model problem. 
 
 ### Failure modes to plan for
 
-* An agent loops and burns money: spending caps and a kill switch.  
-* Two agents change the same file: separate worktrees and a merge review.  
-* A task is lost when a machine dies: the claim expires after a timeout and the task returns to the queue.  
-* One slow agent blocks the others: pull-based queues, never chains where each agent waits on the previous one.  
+* An agent loops and burns money: spending caps and a kill switch.
+* Two agents change the same file: separate worktrees and a merge review.
+* A task is lost when a machine dies: the claim expires after a timeout and the task returns to the queue.
+* One slow agent blocks the others: pull-based queues, never chains where each agent waits on the previous one.
 * A message is processed twice: tasks are safe to repeat and carry unique ids.
 
 ## Memory across machines and temporary containers
@@ -206,11 +206,11 @@ A container can be thrown away as long as necessary state lives outside it. Work
 
 ### Rules
 
-1. **Read first, write last.** Every task starts by loading the project memory file and the task history, and ends by writing what was done, what failed, and what is next.  
-2. **Keep memory files short.** A page that says what the project is, the conventions, the open problems, and the next steps beats a long transcript. Summarize old entries instead of piling them up.  
-3. **Review memory changes like code.** Agent-written memory can encode wrong lessons and repeat them. Changes to shared memory go through a branch and your approval.  
-4. **One writer at a time.** Only one agent updates a given memory file at once, which avoids conflicting edits.  
-5. **No secrets in memory.** Memory files never hold keys, passwords, or private account details.  
+1. **Read first, write last.** Every task starts by loading the project memory file and the task history, and ends by writing what was done, what failed, and what is next.
+2. **Keep memory files short.** A page that says what the project is, the conventions, the open problems, and the next steps beats a long transcript. Summarize old entries instead of piling them up.
+3. **Review memory changes like code.** Agent-written memory can encode wrong lessons and repeat them. Changes to shared memory go through a branch and your approval.
+4. **One writer at a time.** Only one agent updates a given memory file at once, which avoids conflicting edits.
+5. **No secrets in memory.** Memory files never hold keys, passwords, or private account details.
 6. **Back up the hub's memory.** The hub is a single point of failure, so its memory folder is included in the encrypted backup, and a restore is tested.
 
 ### Handover test
@@ -231,23 +231,23 @@ NATS carries small, fast information. Git holds long-term memory and decisions. 
 
 ### The memory flow
 
-1. A worker finishes a task and reports the result to the hub over NATS.  
-2. The hub is the only writer. It turns the result into a short memory update in the memory folder of the tracker repository.  
-3. The hub pushes the update to a dedicated branch, not to main, and opens a pull request.  
-4. You review and approve the merge. Branch protection on main enforces this.  
+1. A worker finishes a task and reports the result to the hub over NATS.
+2. The hub is the only writer. It turns the result into a short memory update in the memory folder of the tracker repository.
+3. The hub pushes the update to a dedicated branch, not to main, and opens a pull request.
+4. You review and approve the merge. Branch protection on main enforces this.
 5. Workers pull from the repository at the start of each task, so they always read the approved memory.
 
 ### Repository folders for memory
 
-* memory/company/ for notes that apply to everything.  
-* memory/projects/\<project name\>/ for decisions, conventions, failed attempts, and next steps for each project.  
+* memory/company/ for notes that apply to everything.
+* memory/projects/\<project name\>/ for decisions, conventions, failed attempts, and next steps for each project.
 * memory/tasks/ for short task summaries, not full logs.
 
 ### Permissions
 
-* The hub has a Git key limited to this one repository, allowed to push to branches but not to main.  
+* The hub has a Git key limited to this one repository, allowed to push to branches but not to main.
 * Workers can read approved memory, but cannot push to main. Tracker workers publish only to their own node branches under the existing control-plane rules.
-* Only you can merge into main.  
+* Only you can merge into main.
 * No secrets are ever committed. A pre-commit scan blocks key-shaped strings.
 
 ### Trade-off to revisit
@@ -282,9 +282,9 @@ Some statements in this design come from general knowledge or vendor material an
 
 * Which worker the pinned T3 Code release supports for the remote pilot, if a separate CLI is needed. VS Code + Copilot remains the default coding workflow.
 * Whether future multi-worker status updates justify adding NATS alongside the Git tracker.
-* How workers reach the hub's company memory: a small memory service, or the message bus.  
-* Where encrypted backups live.  
-* Which game engine the first project uses, if any.  
+* How workers reach the hub's company memory: a small memory service, or the message bus.
+* Where encrypted backups live.
+* Which game engine the first project uses, if any.
 * What each bundle is built from: a Docker image plus a data folder, or something different, once the proof of concept shows what works.
 
 ## Proof of concept on one laptop: isolated bundles
@@ -307,38 +307,38 @@ The image makes every bundle the same. The data folder, config, and keys make ea
 
 ### Rules for bundles
 
-1. **Nothing shared between bundles.** No common folders, no shared keys, no shared Docker socket, no way for one bundle to read another's data.  
-2. **One folder per bundle.** Everything the agent remembers lives in its own mounted folder, so removing the container loses nothing.  
-3. **Resource limits.** Each container gets its own limits on memory and processor use, so one runaway agent cannot starve the rest of the laptop.  
-4. **Separate backups.** Each bundle's folder is backed up on its own, so one customer's data can be restored without touching another's.  
-5. **Create from a template.** A script builds a new bundle from the same template: a new folder, a new config, a new name. Adding a bundle should take minutes.  
+1. **Nothing shared between bundles.** No common folders, no shared keys, no shared Docker socket, no way for one bundle to read another's data.
+2. **One folder per bundle.** Everything the agent remembers lives in its own mounted folder, so removing the container loses nothing.
+3. **Resource limits.** Each container gets its own limits on memory and processor use, so one runaway agent cannot starve the rest of the laptop.
+4. **Separate backups.** Each bundle's folder is backed up on its own, so one customer's data can be restored without touching another's.
+5. **Create from a template.** A script builds a new bundle from the same template: a new folder, a new config, a new name. Adding a bundle should take minutes.
 6. **Delete cleanly.** Removing a customer means removing their container, folder, config, and keys, with nothing left behind.
 
 ### Example layout on the laptop
 
-bundles/  
-  centameta-coder/          coding worker for your own products  
-    config.yaml  
-    data/  
-  customer-a/               a test customer  
-    config.yaml  
-    data/  
-  customer-b/  
-    config.yaml  
+bundles/
+  centameta-coder/          coding worker for your own products
+    config.yaml
+    data/
+  customer-a/               a test customer
+    config.yaml
+    data/
+  customer-b/
+    config.yaml
     data/
 
 ### Honest limits of one laptop
 
-* Containers share the laptop's kernel. For your own agents and test customers this is fine.  
-* For real paying customers, move their bundles to stronger isolation, such as a microVM, or to separate machines. The bundle structure stays the same, only the wall around it changes.  
-* The laptop is a single point of failure: if it is off, every bundle is off. Backups and the recovery sheet cover this.  
+* Containers share the laptop's kernel. For your own agents and test customers this is fine.
+* For real paying customers, move their bundles to stronger isolation, such as a microVM, or to separate machines. The bundle structure stays the same, only the wall around it changes.
+* The laptop is a single point of failure: if it is off, every bundle is off. Backups and the recovery sheet cover this.
 * Heavy models will not run on the laptop, so bundles call model providers over the internet. Each bundle's spending cap protects you from surprise bills.
 
 ### What this proof of concept should show
 
-* Two bundles with different configs run side by side without seeing each other's data.  
-* Removing one bundle leaves the other untouched.  
-* A new bundle can be created from the template in minutes.  
+* Two bundles with different configs run side by side without seeing each other's data.
+* Removing one bundle leaves the other untouched.
+* A new bundle can be created from the template in minutes.
 * A bundle's folder, copied to another machine, runs there with the same memory.
 
 ## Isolation options and current preference
@@ -368,19 +368,19 @@ Gaps shared by all four: none can deny one file inside an allowed folder, and no
 
 ### Current preference (provisional, untested)
 
-* **For your own trusted agents:** Docker containers with the locked-down settings in the core principles, plus nono around the coding tool for key handling. This is fast and cheap.  
-* **For customer workloads:** a microVM wall, so each customer has their own kernel. The shortlist is Docker Sandboxes for ease of use, or Microsandbox if open source and no account matter more.  
-* **For policy and credentials at scale:** evaluate OpenShell later, once there are many agents and teams. It is probably too heavy for the first proof of concept.  
+* **For your own trusted agents:** Docker containers with the locked-down settings in the core principles, plus nono around the coding tool for key handling. This is fast and cheap.
+* **For customer workloads:** a microVM wall, so each customer has their own kernel. The shortlist is Docker Sandboxes for ease of use, or Microsandbox if open source and no account matter more.
+* **For policy and credentials at scale:** evaluate OpenShell later, once there are many agents and teams. It is probably too heavy for the first proof of concept.
 * **Simplest hard separation:** one small server per customer, with no clever software at all.
 
 Build bundles as ordinary Docker images with no Docker socket and no special host mounts, so they move into a microVM tool with little change.
 
 ### What to verify before committing
 
-* Whether the laptop supports hardware virtualization, which microVM tools need.  
-* Docker Sandboxes licensing, since a review notes it requires Docker Desktop with a commercial license for larger companies, and whether it runs on Ubuntu.  
-* Which of the four handles your customers' key and network rules without extra tools.  
-* Restart behavior, logs, and backups for each, by trying two test bundles side by side.  
+* Whether the laptop supports hardware virtualization, which microVM tools need.
+* Docker Sandboxes licensing, since a review notes it requires Docker Desktop with a commercial license for larger companies, and whether it runs on Ubuntu.
+* Which of the four handles your customers' key and network rules without extra tools.
+* Restart behavior, logs, and backups for each, by trying two test bundles side by side.
 * The last part of the Kudelski report, which has the rest of the comparison table and its conclusions. It has not been read yet.
 
 ## Rust-first stack
@@ -403,15 +403,15 @@ Prefer Rust for custom code where it helps maintenance. Finished tools can use a
 
 ### How to apply this
 
-1. Treat the table as a map, not a commitment. Most Rust choices are young, with version numbers below 1.0.  
-2. Keep each part behind a clear interface: a message subject, a command line, or a config file. Then replacing a Python or Go piece with a Rust one means changing one box.  
-3. Test each Rust choice against the fallback on a small task before relying on it. The Handover test and the two-bundle test already in this document apply to every new part.  
+1. Treat the table as a map, not a commitment. Most Rust choices are young, with version numbers below 1.0.
+2. Keep each part behind a clear interface: a message subject, a command line, or a config file. Then replacing a Python or Go piece with a Rust one means changing one box.
+3. Test each Rust choice against the fallback on a small task before relying on it. The Handover test and the two-bundle test already in this document apply to every new part.
 4. Start with the sandbox and the agent runtime. Messaging can wait until you have more than a couple of agents.
 
 ### Open questions for the Rust-first plan
 
-* Can Zenoh or RobustMQ give per-agent permissions as good as NATS? Not yet verified.  
-* Which Rust coding worker handles real project work best with a cheap model such as DeepSeek V4.1 Flash?  
+* Can Zenoh or RobustMQ give per-agent permissions as good as NATS? Not yet verified.
+* Which Rust coding worker handles real project work best with a cheap model such as DeepSeek V4.1 Flash?
 * Does Microsandbox's Rust SDK give enough control to build a bundle manager in Rust?
 
 ## New customers: template, memory, and privacy
@@ -429,19 +429,19 @@ Each customer gets a bundle created from one template. The bundle holds an agent
 
 ### Rules for customer memory
 
-1. **Keep customers completely separate.** Their files live in their own folder, and no agent ever reads another customer's memory.  
-2. **Keep files short and dated.** A fresh agent should read them in a minute. Summarize old entries instead of piling them up.  
-3. **Guidance is the most valuable file.** A wrong lesson in it repeats forever, so only you change it. Agents suggest, you approve.  
-4. **No secrets in these files.** Memory files are readable by the agent by design.  
-5. **Back up each customer's folder separately,** so one customer can be restored or removed without touching another.  
-6. **Plan for leaving.** A customer can be exported as a folder and then deleted cleanly from the server, the backups, and the vault.  
+1. **Keep customers completely separate.** Their files live in their own folder, and no agent ever reads another customer's memory.
+2. **Keep files short and dated.** A fresh agent should read them in a minute. Summarize old entries instead of piling them up.
+3. **Guidance is the most valuable file.** A wrong lesson in it repeats forever, so only you change it. Agents suggest, you approve.
+4. **No secrets in these files.** Memory files are readable by the agent by design.
+5. **Back up each customer's folder separately,** so one customer can be restored or removed without touching another.
+6. **Plan for leaving.** A customer can be exported as a folder and then deleted cleanly from the server, the backups, and the vault.
 7. **Check privacy duties with a lawyer.** Customer data and the agent's notes about them may carry legal obligations, depending on the customer and country.
 
 ### Two jobs for encryption
 
 Encryption does two different jobs, and only one of them keeps data from agents.
 
-1. **Protecting data at rest.** If the laptop is stolen or a backup leaks, the data is unreadable. This does not hide anything from an agent, because an agent reads decrypted files.  
+1. **Protecting data at rest.** If the laptop is stolen or a backup leaks, the data is unreadable. This does not hide anything from an agent, because an agent reads decrypted files.
 2. **Keeping secrets away from agents.** This needs a vault outside the sandbox. The agent never holds real keys, passwords, or customer details it does not need. A proxy injects keys only for approved sites, and only while a task runs.
 
 What an agent needs stays in its folder in plain, readable form: memory files, task board, guidance. What it must never see lives in the vault: account credentials, payment details, customer contact details, and API keys.
