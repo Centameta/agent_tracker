@@ -63,14 +63,20 @@ Then `docker compose up -d --build`.
 
 ## Verifying after a rebuild
 
+`verify-tools.sh` checks every tool listed above, prints one line per tool with
+its version, and exits non-zero naming anything missing or broken.
+
+Inside the running container (from a checkout at `/workspace/agent_tracker`):
+
 ```sh
-docker compose exec hermes sh -lc '
-  cargo --version && rustc --version && rustup show &&
-  gh --version && jq --version && sqlite3 --version &&
-  shfmt --version && yq --version && actionlint -version &&
-  cargo-nextest --version && sccache --version && pre-commit --version &&
-  wasm-pack --version && trunk --version && wasm-opt --version &&
-  python3 -c "import yaml, pytest" && mkdocs --version'
+docker compose exec hermes bash /workspace/agent_tracker/docker/agent-dev/verify-tools.sh
+```
+
+Or directly on any host with the same tools installed, from the repository
+root:
+
+```sh
+bash docker/agent-dev/verify-tools.sh
 ```
 
 Each repository picks its own Rust toolchain from its `rust-toolchain.toml`;
