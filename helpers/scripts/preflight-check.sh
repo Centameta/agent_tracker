@@ -83,8 +83,8 @@ PY
 }
 
 classify() {
-    # $1=http code $2=curl exit $3=body snippet
-    code="$1"; rc="$2"; body="$3"
+    # $1=http code $2=curl exit (a third snippet argument is accepted and ignored)
+    code="$1"; rc="$2"
     if [[ "$rc" == "28" || "$rc" == "124" ]]; then echo "timeout"; return; fi
     if [[ "$rc" != "0" ]]; then echo "connection_error(curl_rc=$rc)"; return; fi
     case "$code" in

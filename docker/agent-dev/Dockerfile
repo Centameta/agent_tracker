@@ -172,7 +172,7 @@ RUN set -eu; \
         | tar -xz --strip-components=1 -C /usr/local/bin "sccache-v${SCCACHE_VERSION}-${arch_musl}-unknown-linux-musl/sccache" && chmod 0755 /usr/local/bin/sccache
 
 # Language servers for shell/YAML editing (npm is present in the base image).
-RUN npm install -g --no-audit --no-fund \
+RUN npm install -g --prefix /usr/local --no-audit --no-fund \
         "bash-language-server@${BASH_LS_VERSION}" "yaml-language-server@${YAML_LS_VERSION}" \
     && npm cache clean --force
 
@@ -186,6 +186,10 @@ ENV PATH="${PATH}:/opt/docs-venv/bin"
 
 # Build-time smoke check: a broken layer fails the build instead of surfacing
 # later inside a task.
+RUN printf '#!/bin/sh\nLD_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu exec /usr/bin/sqlite3 "$@"\n' \
+      > /usr/local/bin/sqlite3 \
+    && chmod +x /usr/local/bin/sqlite3
+
 RUN git --version \
     && gh --version \
     && jq --version \
