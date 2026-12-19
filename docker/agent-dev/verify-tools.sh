@@ -13,26 +13,26 @@ missing=()
 # Runs BINARY ARGS... and folds its output onto one line. Records NAME as
 # missing when BINARY is not on PATH or the version command exits non-zero.
 check() {
-  local name=$1
-  local bin=$2
-  shift 2
+    local name=$1
+    local bin=$2
+    shift 2
 
-  if ! command -v "$bin" >/dev/null 2>&1; then
-    printf '%-26s MISSING (not on PATH)\n' "$name"
-    missing+=("$name")
-    return 0
-  fi
+    if ! command -v "$bin" >/dev/null 2>&1; then
+        printf '%-26s MISSING (not on PATH)\n' "$name"
+        missing+=("$name")
+        return 0
+    fi
 
-  local raw output
-  if ! raw=$("$bin" "$@" 2>&1); then
-    printf '%-26s FAILED (%s %s exited non-zero)\n' "$name" "$bin" "$*"
-    missing+=("$name")
-    return 0
-  fi
+    local raw output
+    if ! raw=$("$bin" "$@" 2>&1); then
+        printf '%-26s FAILED (%s %s exited non-zero)\n' "$name" "$bin" "$*"
+        missing+=("$name")
+        return 0
+    fi
 
-  output=$(printf '%s\n' "$raw" | tr '\n' ' ' | tr -s ' ')
-  output=${output% }
-  printf '%-26s %s\n' "$name" "$output"
+    output=$(printf '%s\n' "$raw" | tr '\n' ' ' | tr -s ' ')
+    output=${output% }
+    printf '%-26s %s\n' "$name" "$output"
 }
 
 check git git --version
@@ -59,8 +59,8 @@ check rustc rustc --version
 check rustup rustup show active-toolchain
 
 if ((${#missing[@]} > 0)); then
-  printf '\nMissing or failing tools (%d): %s\n' "${#missing[@]}" "${missing[*]}" >&2
-  exit 1
+    printf '\nMissing or failing tools (%d): %s\n' "${#missing[@]}" "${missing[*]}" >&2
+    exit 1
 fi
 
 printf '\nAll %d tools verified.\n' 22
