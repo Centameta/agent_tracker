@@ -36,9 +36,14 @@ repo_facts() {
     local branch
     branch="$(git -C "$repo_dir" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
     local dirty
-    dirty="$(git -C "$repo_dir" status --porcelain 2>/dev/null | grep -c . || echo 0)"
+    # grep -c exits 1 when it prints 0; keep its count and ignore the exit code.
+    dirty="$(git -C "$repo_dir" status --porcelain 2>/dev/null | grep -c . || true)"
     local recent
-    recent="$(git -C "$repo_dir" log -3 --pretty='%h %s' 2>/dev/null | sed ':a;N;s/\n/ | /g;ta' || echo "(no commits)")"
+    # Semicolon-separated so the "|" markdown table cells stay intact.
+    recent="$(git -C "$repo_dir" log -3 --pretty='%h %s' 2>/dev/null | paste -sd ';' - || true)"
+    if [[ -z "$recent" ]]; then
+        recent="(no commits)"
+    fi
 
     printf '%s|%s|%s|%s|%s\n' "$1" "$head" "$branch" "$dirty" "$recent"
 }
