@@ -1,0 +1,57 @@
+# Offline-friendly pre-commit configuration for agent_tracker.
+# Every hook is repo: local and calls a tool already present in the agent-dev
+# image, so `pre-commit run --all-files` never downloads hook environments.
+repos:
+  - repo: local
+    hooks:
+      - id: shellcheck
+        name: shellcheck (helpers/scripts/*.sh)
+        entry: shellcheck -x
+        language: system
+        types: [shell]
+        files: ^helpers/scripts/.*\.sh$
+
+      - id: shfmt
+        name: shfmt (helpers/scripts/*.sh, 4-space indent)
+        entry: shfmt
+        args: ["-d", "-i", "4"]
+        language: system
+        types: [shell]
+        files: ^helpers/scripts/.*\.sh$
+
+      - id: actionlint
+        name: actionlint (.github/workflows/*.yml)
+        entry: actionlint
+        language: system
+        types: [yaml]
+        files: ^\.github/workflows/.*\.ya?ml$
+
+      - id: json-valid
+        name: JSON validity (helpers/**/*.json)
+        entry: >-
+          bash -c 'rc=0; for f in "$@"; do if ! out=$(python3 -m json.tool "$f" 2>&1 >/dev/null); then echo "invalid JSON: $f"; printf "%s\n" "$out"; rc=1; fi; done; exit "$rc"' --
+        language: system
+        types: [json]
+        files: ^helpers/.*\.json$
+
+      - id: trailing-whitespace
+        name: trailing whitespace
+        entry: >-
+          bash -c 'rc=0; for f in "$@"; do out=$(grep -nIHE "[[:space:]]+$" "$f" || true); if [ -n "$out" ]; then printf "%s\n" "$out"; echo "trailing whitespace: $f"; rc=1; fi; done; exit "$rc"' --
+        language: system
+        types: [text]
+
+      - id: end-of-file
+        name: end of file (single trailing newline)
+        entry: >-
+          bash -c 'rc=0; for f in "$@"; do if [ -s "$f" ]; then last=$(tail -c 1 "$f" | od -An -tx1 | tr -d " \n"); if [ "$last" != "0a" ]; then echo "no newline at end of file: $f"; rc=1; elif [ "$(tail -c 2 "$f" | od -An -tx1 | tr -d " \n")" = "0a0a" ]; then echo "extra blank line at end of file: $f"; rc=1; fi; fi; done; exit "$rc"' --
+        language: system
+        types: [text]
+
+      - id: cargo-fmt
+        name: cargo fmt --all --check (only when Cargo.toml exists)
+        entry: >-
+          bash -c 'if [ -f Cargo.toml ]; then cargo fmt --all --check; else echo "cargo-fmt: skipped (no Cargo.toml)"; fi' --
+        language: system
+        pass_filenames: false
+        always_run: true

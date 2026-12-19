@@ -84,16 +84,21 @@ PY
 
 classify() {
     # $1=http code $2=curl exit (a third snippet argument is accepted and ignored)
-    code="$1"; rc="$2"
-    if [[ "$rc" == "28" || "$rc" == "124" ]]; then echo "timeout"; return; fi
-    if [[ "$rc" != "0" ]]; then echo "connection_error(curl_rc=$rc)"; return; fi
+    code="$1"
+    rc="$2"
+    if [[ "$rc" == "28" || "$rc" == "124" ]]; then
+        echo "timeout"; return
+    fi
+    if [[ "$rc" != "0" ]]; then
+        echo "connection_error(curl_rc=$rc)"; return
+    fi
     case "$code" in
-        200|201) echo "ok" ;;
-        401) echo "auth_error(401)" ;;
-        403) echo "forbidden(403)" ;;
-        429) echo "rate_limited(429)" ;;
-        000) echo "no_response" ;;
-        *) echo "http_$code" ;;
+    200 | 201) echo "ok" ;;
+    401) echo "auth_error(401)" ;;
+    403) echo "forbidden(403)" ;;
+    429) echo "rate_limited(429)" ;;
+    000) echo "no_response" ;;
+    *) echo "http_$code" ;;
     esac
 }
 
