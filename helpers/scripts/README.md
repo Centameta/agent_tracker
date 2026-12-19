@@ -19,6 +19,7 @@ per-file symlinks pointing outside that directory are rejected at run time.
 || `task_commit.sh` | Task branch + checkpoint helper: `start <repo> <task-id> <slug>` creates/switches `task/<id>-<slug>`, `checkpoint <repo> "<msg>"` commits all changes, `status <repo>`, `push <repo>` (refuses main/master). | `bash` + `git` | none |
 || `agent_usage_report.py` | Token/usage summary from `state.db` (`session_model_usage` + `sessions`): totals, top sessions by input tokens, per-model breakdown. Supports `--days N`, `--top N`, `--json`. | `python3` (stdlib) | `HERMES_HOME` (optional) |
 || `check_drive_access.py` | Fast read-only Google Drive connector health check: minimal FIND_FILE call against configured folder. Exit 0 OK (prints latency), 2 auth/scope failure, 75 rate limit (429). Never prints secrets. Supports `--folder-id`, `--json`. | `/opt/hermes/.venv/bin/python` (Hermes venv) | `HERMES_HOME`, `CHECK_DRIVE_FOLDER_ID` (or `PULL_DRIVE_ROOT_ID`) |
+|| `install_hooks.sh` | Installs the offline pre-commit hook in a target repo: runs `pre-commit install --allow-missing-config` so `.git/hooks/pre-commit` runs the repo's `repo: local` hooks. Idempotent; refuses paths without `.git` or `.pre-commit-config.yaml`. | `bash` + `pre-commit` | none |
 
 ## Notes
 

@@ -18,16 +18,31 @@ NO_LOG=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --repo) REPO="$2"; shift 2 ;;
-        --list) LIST_ONLY=1; shift ;;
-        --only) ONLY_RE="$2"; shift 2 ;;
-        --skip-bench) SKIP_BENCH=1; shift ;;
-        --keep-going) KEEP_GOING=1; shift ;;
-        --no-log) NO_LOG=1; shift ;;
-        -h|--help)
-            sed -n '2,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
-            exit 0 ;;
-        *) echo "unknown argument: $1" >&2; exit 2 ;;
+    --repo)
+        REPO="$2"; shift 2
+        ;;
+    --list)
+        LIST_ONLY=1; shift
+        ;;
+    --only)
+        ONLY_RE="$2"; shift 2
+        ;;
+    --skip-bench)
+        SKIP_BENCH=1; shift
+        ;;
+    --keep-going)
+        KEEP_GOING=1; shift
+        ;;
+    --no-log)
+        NO_LOG=1; shift
+        ;;
+    -h | --help)
+        sed -n '2,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+        exit 0
+        ;;
+    *)
+        echo "unknown argument: $1" >&2; exit 2
+        ;;
     esac
 done
 
