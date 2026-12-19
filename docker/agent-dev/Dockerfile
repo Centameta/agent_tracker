@@ -41,8 +41,16 @@ ARG TRUNK_VERSION=0.22.2
 ARG BINARYEN_VERSION=134
 ARG PYYAML_VERSION=6.0.5
 ARG PYTEST_VERSION=9.2.0
+ARG PRECOMMIT_VERSION=4.7.0
 ARG MKDOCS_MATERIAL_VERSION=9.8.3
 ARG MKDOCS_MERMAID2_VERSION=1.2.3
+ARG SHFMT_VERSION=3.15.0
+ARG YQ_VERSION=4.55.1
+ARG ACTIONLINT_VERSION=1.7.12
+ARG NEXTEST_VERSION=0.9.154
+ARG SCCACHE_VERSION=0.21.0
+ARG BASH_LS_VERSION=5.8.1
+ARG YAML_LS_VERSION=2.0.0
 
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
@@ -59,6 +67,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         device-tree-compiler \
         gcc-arm-none-eabi \
         git \
+        git-delta \
         git-lfs \
         jq \
         libclang-dev \
@@ -71,6 +80,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         python3-pip \
         python3-venv \
         shellcheck \
+        sqlite3 \
         tree \
         xz-utils \
     && rm -rf /var/lib/apt/lists/*
@@ -140,7 +150,31 @@ RUN set -eu; \
 # venv interpreter; pip3 from the bundled toolchain installs into that venv
 # and resolves against its existing packages instead of shadowing them.
 RUN /opt/hermes/tools/python-*/bin/pip3 --python /opt/hermes/.venv/bin/python \
-        install --no-cache-dir "PyYAML==${PYYAML_VERSION}" "pytest==${PYTEST_VERSION}"
+        install --no-cache-dir "PyYAML==${PYYAML_VERSION}" "pytest==${PYTEST_VERSION}" "pre-commit==${PRECOMMIT_VERSION}"
+
+# Developer CLIs from pinned release tarballs (shell/YAML/CI linting and faster
+# Rust tests/builds): shfmt, yq, actionlint, cargo-nextest, sccache.
+RUN set -eu; \
+    case "${TARGETARCH}" in \
+        amd64) arch_musl=x86_64; shfmt_arch=amd64; yq_arch=amd64; al_arch=amd64 ;; \
+        arm64) arch_musl=aarch64; shfmt_arch=arm64; yq_arch=arm64; al_arch=arm64 ;; \
+        *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://github.com/mvdan/sh/releases/download/v${SHFMT_VERSION}/shfmt_v${SHFMT_VERSION}_linux_${shfmt_arch}" \
+        -o /usr/local/bin/shfmt && chmod 0755 /usr/local/bin/shfmt; \
+    curl -fsSL "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_${yq_arch}" \
+        -o /usr/local/bin/yq && chmod 0755 /usr/local/bin/yq; \
+    curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_${al_arch}.tar.gz" \
+        | tar -xz -C /usr/local/bin actionlint && chmod 0755 /usr/local/bin/actionlint; \
+    curl -fsSL "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-${NEXTEST_VERSION}/cargo-nextest-${NEXTEST_VERSION}-${arch_musl}-unknown-linux-musl.tar.gz" \
+        | tar -xz -C /usr/local/bin cargo-nextest && chmod 0755 /usr/local/bin/cargo-nextest; \
+    curl -fsSL "https://github.com/mozilla/sccache/releases/download/v${SCCACHE_VERSION}/sccache-v${SCCACHE_VERSION}-${arch_musl}-unknown-linux-musl.tar.gz" \
+        | tar -xz --strip-components=1 -C /usr/local/bin "sccache-v${SCCACHE_VERSION}-${arch_musl}-unknown-linux-musl/sccache" && chmod 0755 /usr/local/bin/sccache
+
+# Language servers for shell/YAML editing (npm is present in the base image).
+RUN npm install -g --no-audit --no-fund \
+        "bash-language-server@${BASH_LS_VERSION}" "yaml-language-server@${YAML_LS_VERSION}" \
+    && npm cache clean --force
 
 # MkDocs toolchain for the labwired docs, in its own venv so it cannot
 # disturb the Hermes environment. The venv bin dir is appended to PATH so
@@ -155,6 +189,15 @@ ENV PATH="${PATH}:/opt/docs-venv/bin"
 RUN git --version \
     && gh --version \
     && jq --version \
+    && sqlite3 --version \
+    && shfmt --version \
+    && yq --version \
+    && actionlint -version \
+    && cargo-nextest --version \
+    && sccache --version \
+    && pre-commit --version \
+    && bash-language-server --version \
+    && yaml-language-server --version \
     && rustup show \
     && cargo --version \
     && rustc --version \

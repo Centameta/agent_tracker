@@ -13,7 +13,10 @@ image.
 | Rust toolchains | 1.95.0, 1.98.1 | `labwired/rust-toolchain.toml`, `nixy-edge/rust-toolchain.toml` |
 | Rust targets | `thumbv6m-none-eabi`, `thumbv7m-none-eabi`, `thumbv7em-none-eabi`, `thumbv7em-none-eabihf`, `thumbv8m.main-none-eabi`, `riscv32i-unknown-none-elf`, `riscv32im-unknown-none-elf`, `riscv32imc-unknown-none-elf`, `wasm32-unknown-unknown` | CI cross-compilation in both Rust repos |
 | rustfmt, clippy | per toolchain | `cargo fmt` / `cargo clippy` gates |
-| `gh`, `jq`, `git-lfs`, `tree`, `less`, `shellcheck` | pinned / distro | GitHub workflow and script work |
+| `gh`, `jq`, `git-lfs`, `tree`, `less`, `shellcheck`, `sqlite3`, `git-delta` | pinned / distro | GitHub workflow and script work, read-only DB queries, readable diffs |
+| `shfmt`, `yq`, `actionlint`, `cargo-nextest`, `sccache` | 3.15.0, 4.55.1, 1.7.12, 0.9.154, 0.21.0 | shell/YAML/workflow linting, faster Rust tests and cached builds |
+| `pre-commit` | 4.7.0 | git hooks across active repos |
+| `bash-language-server`, `yaml-language-server` | 5.8.1, 2.0.0 | LSPs for shell/YAML editing |
 | `clang`, `libclang-dev`, `pkg-config`, `libssl-dev`, `build-essential` | distro | `-sys` crates and `bindgen` |
 | `ngspice`, `libngspice0`, `gcc-arm-none-eabi`, `libnewlib-arm-none-eabi`, `device-tree-compiler` | distro | labwired CI test dependencies |
 | `wasm-pack` | 0.13.1 | labwired browser build (the version CI pins) |
@@ -50,6 +53,10 @@ services:
       dockerfile: docker/agent-dev/Dockerfile
       args:
         BASE_IMAGE: nousresearch/hermes-agent:latest
+    environment:
+      # Agent file tools may write inside /workspace as well as /opt/data
+      # (os.pathsep-separated list; without this, writes to repos are denied).
+      HERMES_WRITE_SAFE_ROOT: /opt/data:/workspace
 ```
 
 Then `docker compose up -d --build`.
@@ -59,8 +66,10 @@ Then `docker compose up -d --build`.
 ```sh
 docker compose exec hermes sh -lc '
   cargo --version && rustc --version && rustup show &&
-  gh --version && jq --version && wasm-pack --version &&
-  trunk --version && wasm-opt --version &&
+  gh --version && jq --version && sqlite3 --version &&
+  shfmt --version && yq --version && actionlint -version &&
+  cargo-nextest --version && sccache --version && pre-commit --version &&
+  wasm-pack --version && trunk --version && wasm-opt --version &&
   python3 -c "import yaml, pytest" && mkdocs --version'
 ```
 
