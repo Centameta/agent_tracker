@@ -1,0 +1,339 @@
+#!/opt/hermes/.venv/bin/python
+"""No-agent pre-flight publisher.
+
+Runs preflight-check.sh, formats the markdown report from its facts, and
+uploads it to Google Drive `Hermes/kanban-reports/<YYYY-MM-DD>/preflight-check.md`
+via the existing Hermes Google Drive connector. No LLM run required.
+
+Exit codes: 0 ok, 2 auth/connection error, 3 other error, 75 rate limited.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+os.environ.setdefault("HERMES_HOME", "/opt/data")
+sys.path.insert(0, "/opt/hermes")
+
+from tools.connectors.dispatch import dispatch_connector_call  # noqa: E402
+
+REPORTS_FOLDER_ID = os.environ.get("PREFLIGHT_REPORTS_FOLDER_ID", "1aZ3ZrXObelZ6QWtTzoHynNozQ058Wufc")
+LOG_FILE = Path(os.environ.get("PREFLIGHT_PUBLISH_LOG", "/opt/data/hermes_one/logs/preflight_publish.log"))
+SCRIPT_DIR = Path(__file__).resolve().parent
+PREFLIGHT_SCRIPT = SCRIPT_DIR / "preflight-check.sh"
+
+
+class ConnectorError(Exception):
+    def __init__(self, message: str, code: str = "CONNECTOR_ERROR"):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def _redact(text: object) -> str:
+    s = str(text or "")
+    s = re.sub(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+", r"\1<redacted>", s)
+    s = re.sub(r"\b(sk-[A-Za-z0-9_-]{8,}|oc_[A-Za-z0-9_-]{8,}|cb_[A-Za-z0-9_-]{8,}|tl-[A-Za-z0-9]{16,})\b", "<redacted>", s)
+    return " ".join(s.split())
+
+
+def call_tool(name: str, arguments: dict) -> dict:
+    try:
+        raw = dispatch_connector_call(name, arguments, f"preflight-publish-{uuid.uuid4().hex[:12]}")
+    except Exception as exc:  # noqa: BLE001
+        raise ConnectorError(_redact(exc)) from exc
+    try:
+        payload = json.loads(raw) if isinstance(raw, str) else raw
+    except Exception as exc:  # noqa: BLE001
+        raise ConnectorError("connector returned non-JSON response", "BAD_RESPONSE") from exc
+    if not isinstance(payload, dict):
+        raise ConnectorError("connector returned unexpected payload", "BAD_RESPONSE")
+    err = payload.get("error")
+    if err:
+        msg = err.get("message") if isinstance(err, dict) else err
+        code = str(err.get("code") or "API_ERROR") if isinstance(err, dict) else "API_ERROR"
+        raise ConnectorError(_redact(msg), code)
+    resp = payload.get("response")
+    if isinstance(resp, dict):
+        if resp.get("successful") is False:
+            e = resp.get("error") or {}
+            msg = e.get("message") if isinstance(e, dict) else e
+            code = str(e.get("code") or "API_ERROR") if isinstance(e, dict) else "API_ERROR"
+            raise ConnectorError(_redact(msg), code)
+        return resp.get("data") if "data" in resp else resp
+    return payload
+
+
+def is_rate_limit(exc: ConnectorError) -> bool:
+    t = f"{exc.code} {exc.message}".lower()
+    return "429" in t or "rate limit" in t or "rate_limit" in t
+
+
+def find_folder(parent_id: str, name: str) -> str | None:
+    data = call_tool("connectors__googledrive__FIND_FILE", {
+        "folder_id": parent_id,
+        "q": f"name = '{name}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false",
+        "fields": "files(id,name,mimeType,parents,modifiedTime)",
+        "pageSize": 10,
+    })
+    files = data.get("files") if isinstance(data, dict) else None
+    if files:
+        return files[0].get("id")
+    return None
+
+
+def find_file(folder_id: str, name: str) -> dict | None:
+    data = call_tool("connectors__googledrive__FIND_FILE", {
+        "folder_id": folder_id,
+        "q": f"name = '{name}' and trashed = false",
+        "fields": "files(id,name,mimeType,parents,modifiedTime,size,md5Checksum)",
+        "pageSize": 10,
+    })
+    files = data.get("files") if isinstance(data, dict) else None
+    if files:
+        return files[0]
+    return None
+
+
+def create_folder(parent_id: str, name: str) -> str:
+    data = call_tool("connectors__googledrive__CREATE_FOLDER", {"name": name, "parent_id": parent_id})
+    fid = None
+    if isinstance(data, dict):
+        fid = data.get("id") or (data.get("folder") or {}).get("id") if isinstance(data.get("folder"), dict) else data.get("id")
+    if not fid:
+        # fall back to lookup after creation
+        fid = find_folder(parent_id, name)
+    if not fid:
+        raise ConnectorError(f"folder {name!r} created but id not found", "FOLDER_ID_MISSING")
+    return fid
+
+
+def upload_file(folder_id: str, name: str, content: str) -> tuple[str, str]:
+    """Create or update `name` in `folder_id`; returns (file_id, action)."""
+    existing = find_file(folder_id, name)
+    if existing and existing.get("id"):
+        call_tool("connectors__googledrive__EDIT_FILE", {
+            "file_id": existing["id"],
+            "content": content,
+            "mime_type": "text/markdown",
+        })
+        return existing["id"], "updated"
+    data = call_tool("connectors__googledrive__CREATE_FILE_FROM_TEXT", {
+        "file_name": name,
+        "mime_type": "text/markdown",
+        "parent_id": folder_id,
+        "text_content": content,
+    })
+    fid = None
+    if isinstance(data, dict):
+        fid = data.get("id")
+        if not fid and isinstance(data.get("file"), dict):
+            fid = data["file"].get("id")
+    if not fid:
+        found = find_file(folder_id, name)
+        fid = found.get("id") if found else None
+    if not fid:
+        raise ConnectorError(f"upload of {name} returned no file id", "UPLOAD_FAILED")
+    return fid, "created"
+
+
+def parse_preflight(text: str) -> dict:
+    facts: dict = {"providers": {}, "raw": text}
+    m = re.search(r"^- timestamp_utc:\s*(\S+)", text, re.M)
+    facts["timestamp"] = m.group(1) if m else time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    m = re.search(r"^- date_utc:\s*(\S+)", text, re.M)
+    facts["date"] = m.group(1) if m else facts["timestamp"][:10]
+
+    # provider sections
+    sections = re.split(r"^### ", text, flags=re.M)[1:]
+    for sec in sections:
+        label = sec.splitlines()[0].strip()
+        chat = re.search(r"^- chat \([^)]*\):\s*HTTP\s*(\d+)\s*\|\s*(\d+)\s*ms\s*\|\s*([^|]+)\|\s*(.*)$", sec, re.M)
+        models = re.search(r"^- models:\s*HTTP\s*(\d+)\s*\|\s*(\d+)\s*ms\s*\|\s*([^|]+)\|\s*(.*)$", sec, re.M)
+        if chat:
+            facts["providers"][label] = {
+                "chat_code": chat.group(1),
+                "chat_ms": chat.group(2),
+                "chat_class": chat.group(3).strip(),
+                "chat_snip": chat.group(4).strip(),
+                "models_code": models.group(1) if models else "",
+                "models_ms": models.group(2) if models else "",
+                "models_class": models.group(3).strip() if models else "",
+                "models_snip": models.group(4).strip() if models else "",
+            }
+
+    # fallback chain
+    m = re.search(r"^## Fallback chain.*$((?:\n.*)*?)(?=^## |\Z)", text, re.M)
+    fb = m.group(1) if m else ""
+    facts["fallback_entries"] = len(re.findall(r"^\s+\d+\.\s+", fb, re.M))
+    facts["fallback_raw"] = fb.strip()
+
+    # gateway
+    m = re.search(r"^## Gateway status.*$((?:\n.*)*?)(?=^## |\Z)", text, re.M)
+    gw = m.group(1) if m else ""
+    facts["gateway_raw"] = gw.strip()
+    facts["gateway_running"] = bool(re.search(r"\brunning\b|\bactive\b|pid\s*[=:]?\s*\d+", gw, re.I))
+    pid = re.search(r"pid\s*[=:]?\s*(\d+)", gw, re.I)
+    facts["gateway_pid"] = pid.group(1) if pid else ""
+
+    # repo
+    m = re.search(r"^- branch:\s*(\S+)", text, re.M)
+    facts["branch"] = m.group(1) if m else ""
+    m = re.search(r"^- head_short:\s*(\S+)", text, re.M)
+    facts["head"] = m.group(1) if m else ""
+    m = re.search(r"^- worktree:\s*(\S+)(?:\s*\((\d+)\s+changed)", text, re.M)
+    facts["worktree"] = m.group(1) if m else ""
+    facts["dirty_count"] = int(m.group(2)) if (m and m.group(2)) else 0
+    return facts
+
+
+def provider_row(facts: dict, label: str, model_label: str) -> tuple[str, str, str]:
+    p = facts["providers"].get(label)
+    if not p:
+        return "FAIL", "no probe output", "script probe missing"
+    code = p["chat_code"]
+    if code in ("200", "201"):
+        status = "PASS"
+    elif code == "429":
+        status = "WARN"
+    else:
+        status = "FAIL"
+    detail = f"`HTTP {code}`, `{p['chat_ms']} ms`"
+    if p.get("models_code"):
+        detail += f" (`/models` `HTTP {p['models_code']}`, {p['models_ms']} ms)"
+    snip = (p.get("chat_snip") or "").strip()
+    action = "`none`"
+    if status != "PASS":
+        msg = snip or p.get("chat_class") or "error"
+        action = f"`{msg[:90]}`"
+    elif snip and snip.lower() not in ("ok",) and "ok;" not in snip.lower():
+        detail += f" — {snip[:80]}"
+    return status, detail, action
+
+
+def build_report(facts: dict, drive_status: str, drive_detail: str, drive_action: str) -> str:
+    rows = []
+    s, d, a = provider_row(facts, "CoralBricks (primary)", "deepseek-v4.1-flash-value")
+    rows.append((f"CoralBricks (`deepseek-v4.1-flash-value`)", s, d, a))
+    s, d, a = provider_row(facts, "OpenCode Zen (fallback)", "deepseek-v4.1-flash-free")
+    rows.append((f"OpenCode Zen (`deepseek-v4.1-flash-free`)", s, d, a))
+
+    n = facts.get("fallback_entries", 0)
+    if n >= 2:
+        fb_status, fb_detail, fb_action = "PASS", f"Primary + {n - 1} fallback(s) active ({n} entries)", "`none`"
+    elif n == 1:
+        fb_status, fb_detail, fb_action = "WARN", f"Only 1 entry ({n} entry)", "`add fallback entry`"
+    else:
+        fb_status, fb_detail, fb_action = "FAIL", "Fallback chain empty or unreadable", "`check hermes fallback list`"
+    rows.append(("Fallback Chain (`hermes fallback list`)", fb_status, fb_detail, fb_action))
+
+    if facts.get("gateway_running"):
+        pid = facts.get("gateway_pid") or ""
+        gw_detail = f"Running, PID {pid}" if pid else "Running"
+        rows.append(("Gateway Service", "PASS", gw_detail, "`none`"))
+    else:
+        rows.append(("Gateway Service", "FAIL", "Not running", "`hermes gateway status`"))
+
+    rows.append(("Google Drive Write Access", drive_status, drive_detail, drive_action))
+
+    branch, head, wt = facts.get("branch"), facts.get("head"), facts.get("worktree")
+    if branch and head:
+        if wt == "clean":
+            repo_status, repo_action = "PASS", "`none`"
+        else:
+            repo_status = "WARN"
+            repo_action = f"`{facts.get('dirty_count', 0)} uncommitted paths`"
+        rows.append((f"Repo (`/workspace/nixy-edge`)", repo_status,
+                     f"`{branch} @ {head}`, `{wt or 'unknown'}`", repo_action))
+    else:
+        rows.append(("Repo (`/workspace/nixy-edge`)", "FAIL", "missing or unreadable", "`check repo path`"))
+
+    statuses = [r[1] for r in rows]
+    overall = "FAIL" if "FAIL" in statuses else ("WARN" if "WARN" in statuses else "PASS")
+
+    lines = [
+        f"# Pre-Flight Check — {facts['date']}",
+        f"- **Timestamp:** `{facts['timestamp']}`",
+        f"- **Overall Status:** `{overall}`",
+        "",
+        "| Check | Status | Latency / Details | Action |",
+        "|---|---|---|---|",
+    ]
+    for name, status, detail, action in rows:
+        lines.append(f"| {name} | `{status}` | {detail} | {action} |")
+    return "\n".join(lines) + "\n"
+
+
+def log(line: str) -> None:
+    try:
+        LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        with LOG_FILE.open("a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except OSError:
+        pass
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--dry-run", action="store_true", help="print report, skip Drive upload")
+    ap.add_argument("--script", default=str(PREFLIGHT_SCRIPT))
+    args = ap.parse_args()
+
+    started = time.monotonic()
+    try:
+        proc = subprocess.run(["bash", args.script], capture_output=True, text=True, timeout=240)
+        out = proc.stdout or ""
+        if proc.returncode != 0 and not out.strip():
+            raise RuntimeError(f"preflight script failed (rc={proc.returncode}): {proc.stderr[:200]}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"error running preflight script: {_redact(exc)}", file=sys.stderr)
+        log(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} status=error error=script_failed")
+        return 3
+
+    facts = parse_preflight(out)
+    if args.dry_run:
+        print(build_report(facts, "PASS", "dry run (not uploaded)", "`none`"))
+        return 0
+
+    drive_status, drive_detail, drive_action = "FAIL", "not uploaded", "`upload failed`"
+    try:
+        date_folder = find_folder(REPORTS_FOLDER_ID, facts["date"])
+        if not date_folder:
+            date_folder = create_folder(REPORTS_FOLDER_ID, facts["date"])
+        report = build_report(facts, "PASS", "Created/updated report", "`none`")
+        fid, action = upload_file(date_folder, "preflight-check.md", report)
+        # Readback verification
+        check = find_file(date_folder, "preflight-check.md")
+        if not check or check.get("id") != fid:
+            raise ConnectorError("readback FIND_FILE did not return uploaded report", "VERIFY_FAILED")
+        drive_status = "PASS"
+        drive_detail = f"{'Updated' if action == 'updated' else 'Created'} `preflight-check.md` in `{facts['date']}/`"
+        drive_action = "`none`"
+        # rewrite only if drive row changed (it was already PASS in uploaded copy)
+        report = build_report(facts, drive_status, drive_detail, drive_action)
+        upload_file(date_folder, "preflight-check.md", report)
+        check = find_file(date_folder, "preflight-check.md")
+        if not check or check.get("id") != fid:
+            raise ConnectorError("readback failed after status update", "VERIFY_FAILED")
+    except ConnectorError as exc:
+        report = build_report(facts, "FAIL", _redact(exc.message)[:120], f"`{exc.code}`")
+        print(report, end="")
+        log(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} status=error error={exc.code}: {_redact(exc.message)[:200]}")
+        return 75 if is_rate_limit(exc) else 2
+
+    duration_ms = round((time.monotonic() - started) * 1000)
+    print(report, end="")
+    log(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} date={facts['date']} status=ok "
+        f"file_id={fid} duration_ms={duration_ms}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

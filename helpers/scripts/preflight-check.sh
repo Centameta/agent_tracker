@@ -111,7 +111,10 @@ probe() {
     local ua='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
 
     # 1-token chat completion
-    local chat_body="$WORK/chat.json"
+    # Unique empty body file per probe: reusing one path left the previous
+    # provider's JSON behind when curl failed (HTTP 000), showing a stale "ok".
+    local chat_body
+    chat_body="$(mktemp "$WORK/chat.XXXXXX.json")"
     local chat_meta
     chat_meta="$(curl -sS --max-time 30 -A "$ua" \
         -o "$chat_body" -w '%{http_code} %{time_total} %{exitcode}' \
@@ -131,7 +134,8 @@ probe() {
     echo "- chat ($model, max_tokens=1): HTTP ${chat_code:-000} | ${chat_ms} ms | $(classify "${chat_code:-000}" "$chat_rc" "$chat_snip") | $chat_snip"
 
     # /models ping
-    local models_body="$WORK/models.json"
+    local models_body
+    models_body="$(mktemp "$WORK/models.XXXXXX.json")"
     local models_meta
     models_meta="$(curl -sS --max-time 30 -A "$ua" \
         -o "$models_body" -w '%{http_code} %{time_total} %{exitcode}' \

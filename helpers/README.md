@@ -13,6 +13,11 @@ files, binaries, logs, downloaded Drive content, or runtime state.
 | `scripts/README.md` | Purpose, runtime, and env vars for each script. |
 | `scripts/pull_drive.py` | Mirrors the Google Drive `Hermes/` folder to a local directory via the existing Hermes Google Drive connector (list + download only; state-based skip). |
 | `scripts/preflight-check.sh` | Daily read-only pre-flight fact sheet: provider pings (primary + fallback), fallback chain, gateway/cron status, and `/workspace/nixy-edge` git status. Redacts secrets. |
+| `scripts/publish_preflight.py` | No-agent pre-flight report publisher: formats and uploads `preflight-check.md` to Drive, with readback verification. |
+| `scripts/ci_local.sh` | Local CI parity runner for nixy-edge (no nix): mirrors the `.github/workflows/ci.yml` check block. |
+| `scripts/board_query.py` | Read-only SQLite query helper for kanban/state/cron databases. |
+| `scripts/task_commit.sh` | Task branch creation and checkpoint commit helper (refuses direct main pushes). |
+| `scripts/agent_usage_report.py` | Per-session and per-model token usage report from `state.db`. |
 | `templates/` | The 5 reference Markdown templates used by Kanban ingestion, pre-flight reports, and daily summaries. |
 | `templates/README.md` | Purpose and placeholders for each template. |
 | `templates/task-inbox.md` | Task file format for `Hermes/kanban-inbox/pending/` (validated by the inbox ingestion routine). |
@@ -68,7 +73,7 @@ via `hermes connectors`; they are never stored in this repository.
    version. Confirm with `hermes --version`.
 2. **Clone this repository** and keep the `helpers/` tree available at a stable
    path — the live node uses `/workspace/agent_tracker/helpers`. Make the
-   scripts executable: `chmod +x helpers/scripts/preflight-check.sh helpers/scripts/pull_drive.py`.
+   scripts executable: `chmod +x helpers/scripts/preflight-check.sh helpers/scripts/pull_drive.py helpers/scripts/publish_preflight.py helpers/scripts/ci_local.sh helpers/scripts/board_query.py helpers/scripts/task_commit.sh helpers/scripts/agent_usage_report.py`.
 3. **Configure secrets out of band**: put provider keys in `$HERMES_HOME/.env`
    (mode `0600`) or the secret store. Never commit them. Verify names only,
    e.g. `cut -d= -f1 "$HERMES_HOME/.env"`.

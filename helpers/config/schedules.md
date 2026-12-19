@@ -9,7 +9,7 @@ are in **UTC** (scheduler timezone `UTC`).
 | `bf06eea8ca08` | News for daystart | `0 8 * * 1-5` | Weekdays 08:00 UTC | Agent | none (prompt; web search watchlist) | `push,bot-chat:default` | 2026-12-18 09:28 ok |
 | `151b2cce08f6` | Morning briefing | `45 8 * * *` | Daily 08:45 UTC | Agent | none (prompt; calendar/weather/mail) | `push,bot-chat:default` | not yet run |
 | `ea0aeb679760` | Daily task report | `0 9 * * *` | Daily 09:00 UTC | Agent | skill `weekly-review-planning` | `push,bot-chat:default` | not yet run |
-| `327779e2fa11` | Daily pre-flight check | `0 1 * * *` | Daily 01:00 UTC | Agent + pre-run script | `script: preflight-check.sh` → `/workspace/agent_tracker/helpers/scripts/preflight-check.sh` | `inbox` | 2026-12-19 01:02 ok |
+| `327779e2fa11` | Daily pre-flight check | `0 1 * * *` | Daily 01:00 UTC | No-agent script | `script: publish_preflight.py` → `/workspace/agent_tracker/helpers/scripts/publish_preflight.py` | `local` | 2026-12-19 01:02 ok (agent mode; switched to no-agent) |
 | `8d548e868aab` | Kanban inbox ingestion | `15 1-23/2 * * *` | Every 2 hours at :15 (01:15–23:15 UTC) | Agent | skill `drive-kanban-inbox` | `inbox` | 2026-12-19 01:15 error (HTTP 429) |
 | `173533a81db1` | Drive pull (Hermes mirror) | `15,45 * * * *` | Every 30 minutes at :15 and :45 | No-agent script | `script: pull_drive.py` → `/workspace/agent_tracker/helpers/scripts/pull_drive.py` | `local` | 2026-12-19 02:15 ok |
 
