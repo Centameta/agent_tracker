@@ -45,6 +45,22 @@
       "used_by": [
         "cron:327779e2fa11"
       ]
+    },
+    {
+      "name": "check_drive_access",
+      "kind": "script",
+      "path": "helpers/scripts/check_drive_access.py",
+      "runtime": "/opt/hermes/.venv/bin/python",
+      "purpose": "Fast read-only Google Drive connector health check: minimal FIND_FILE call against configured folder.",
+      "invocation": "/opt/hermes/.venv/bin/python helpers/scripts/check_drive_access.py",
+      "read_only_remote": true,
+      "writes": [],
+      "env_vars": [
+        "HERMES_HOME",
+        "CHECK_DRIVE_FOLDER_ID",
+        "PULL_DRIVE_ROOT_ID"
+      ],
+      "used_by": []
     }
   ]
 }
