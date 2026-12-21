@@ -39,6 +39,7 @@ if str(SCRIPT_DIR) not in sys.path:
 from drive_common import (  # noqa: E402
     ApiCounter,
     ConnectorError,
+    QuotaBlocked,
     RunLock,
     append_run_log,
     atomic_write_json,
@@ -48,6 +49,7 @@ from drive_common import (  # noqa: E402
     redact,
 )
 
+INBOX_JOB_ID = os.environ.get("INBOX_JOB_ID", "8d548e868aab")
 PENDING_ID = os.environ.get("INBOX_PENDING_ID", "17a9WtYFpmrOh_WjR953bTbFWrEo94tyS")
 INGESTED_ID = os.environ.get("INBOX_INGESTED_ID", "1RgtYlReSw1ge8gEB7MvpKXd7hom_OrIJ")
 REJECTED_ID = os.environ.get("INBOX_REJECTED_ID", "11Vbs17ewIZ1n1diY9yMUPAnbTK0g3Esc")
@@ -197,6 +199,37 @@ def is_duplicate(text: str, title: str, repo: str) -> bool:
     return bool((proc.stdout or "").strip())
 
 
+def _state_env() -> dict[str, str]:
+    env = dict(os.environ)
+    env["DRIVE_INBOX_STATE"] = str(STATE_PATH)
+    return env
+
+
+def _run_state(*args: str) -> None:
+    """Update run-level failure counters in drive-inbox-state.json (best effort)."""
+    try:
+        subprocess.run(
+            [sys.executable, INBOX_STATE_BIN, *args],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env=_state_env(),
+        )
+    except Exception:
+        pass
+
+
+def _error_code_label(exc: BaseException, exit_code: int) -> str:
+    text = f"{getattr(exc, 'code', '')} {exc}".lower()
+    if "daily_limit" in text or "daily limit" in text:
+        return "DAILY_LIMIT_REACHED"
+    if exit_code == 75:
+        return "429"
+    if exit_code == 2:
+        return "AUTH"
+    return "ERROR"
+
+
 def fail_count(file_id: str, error: str) -> int:
     """Increment the file's failure count via inbox_state.py; return new count."""
     try:
@@ -205,6 +238,7 @@ def fail_count(file_id: str, error: str) -> int:
             capture_output=True,
             text=True,
             timeout=30,
+            env=_state_env(),
         )
         out = (proc.stdout or "").strip()
         return int(out) if out.isdigit() else -1
@@ -214,7 +248,13 @@ def fail_count(file_id: str, error: str) -> int:
 
 def clear_failures(file_id: str) -> None:
     try:
-        subprocess.run([sys.executable, INBOX_STATE_BIN, "clear", file_id], capture_output=True, text=True, timeout=30)
+        subprocess.run(
+            [sys.executable, INBOX_STATE_BIN, "clear", file_id],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env=_state_env(),
+        )
     except Exception:
         pass
 
@@ -276,7 +316,7 @@ def _classify_error(exc: BaseException) -> tuple[int, str]:
 
 def run_gate() -> int:
     """Cron pre-run wake gate: 1 listing call; wakeAgent=false on an empty inbox."""
-    counter = ApiCounter()
+    counter = ApiCounter(job_id=INBOX_JOB_ID, priority="high", caller_type="script")
     started = time.monotonic()
     lock = RunLock(LOCK_PATH, stale_min=LOCK_STALE_MIN)
     if not lock.acquire():
@@ -301,9 +341,22 @@ def run_gate() -> int:
             f"api_errors={counter.errors} found={found} duration_ms={duration_ms}",
         )
         if found == 0:
+            _run_state("run-success")
             print(json.dumps({"wakeAgent": False}))
         else:
             print(json.dumps({"wakeAgent": True, "pending": found}))
+        return 0
+    except QuotaBlocked as exc:
+        # Clean skip: circuit open (or soft stop). Zero outbound calls, exit 0
+        # so cron stays silent instead of storming [CRON_FAILURE].
+        duration_ms = round((time.monotonic() - started) * 1000)
+        append_run_log(
+            LOG_PATH,
+            f"{utcnow()} inbox_precheck status={exc.decision} mode=gate api_list_calls=0 api_errors=0 "
+            f"found=0 duration_ms={duration_ms} reason={redact(exc.reason)}",
+        )
+        _run_state("run-quota-skip", exc.decision)
+        print(json.dumps({"wakeAgent": False, "quota": exc.decision}))
         return 0
     except Exception as exc:  # noqa: BLE001
         code, msg = _classify_error(exc)
@@ -313,6 +366,7 @@ def run_gate() -> int:
             f"{utcnow()} inbox_precheck status=error mode=gate api_list_calls={counter.ops.get('FIND_FILE', 0)} "
             f"api_errors={counter.errors + 1} found=0 duration_ms={duration_ms} error={redact(msg)} code={code}",
         )
+        _run_state("run-fail", f"{_error_code_label(exc, code)}: {redact(msg)[:200]}", "--code", _error_code_label(exc, code))
         print(f"inbox_precheck: error: {redact(msg)}", file=sys.stderr)
         return code
     finally:
@@ -322,7 +376,7 @@ def run_gate() -> int:
 # ---------------------------------------------------------------- ingest mode
 
 def run_ingest() -> int:
-    counter = ApiCounter()
+    counter = ApiCounter(job_id=INBOX_JOB_ID, priority="high", caller_type="script")
     started = time.monotonic()
     state = load_state()
 
@@ -353,6 +407,7 @@ def run_ingest() -> int:
                 f"api_errors=0 found=0 created=0 moved=0 rejected=0 duration_ms={round((time.monotonic()-started)*1000)}"
             )
             append_run_log(LOG_PATH, line)
+            _run_state("run-success")
             lock.release()
             print("[SILENT]")
             return 0
@@ -428,6 +483,21 @@ def run_ingest() -> int:
 
     except SystemExit:
         raise
+    except QuotaBlocked as exc:
+        # Clean skip: circuit open / soft stop. Zero outbound calls, exit 0 so a
+        # cron tick does not add a noisy [CRON_FAILURE] while the quota is dead.
+        status = exc.decision
+        line = (
+            f"{utcnow()} inbox_precheck status={status} mode=list api_list_calls={counter.ops.get('FIND_FILE', 0)} "
+            f"api_download_calls={counter.ops.get('DOWNLOAD_FILE', 0)} api_errors={counter.errors} "
+            f"found={stats['found']} created={stats['created']} moved={stats['moved']} rejected={stats['rejected']} "
+            f"duration_ms={round((time.monotonic()-started)*1000)} reason={redact(exc.reason)}"
+        )
+        append_run_log(LOG_PATH, line)
+        _run_state("run-quota-skip", exc.decision)
+        print(f"inbox_precheck: {status} (quota guard) reason={redact(exc.reason)}")
+        lock.release()
+        return 0
     except ConnectorError as exc:  # noqa: BLE001
         status = "error"
         code = 75 if exc.code == "429" else (2 if exc.code in ("401", "403") else 3)
@@ -439,6 +509,12 @@ def run_ingest() -> int:
             f"rejected={stats['rejected']} duration_ms={round((time.monotonic()-started)*1000)} error={redact(msg)} code={exc.code}"
         )
         append_run_log(LOG_PATH, line)
+        _run_state(
+            "run-fail",
+            f"{_error_code_label(exc, code)}: {redact(msg)[:200]}",
+            "--code",
+            _error_code_label(exc, code),
+        )
         print(f"inbox_precheck: {status}: {redact(msg)}")
         lock.release()
         return code
@@ -457,6 +533,12 @@ def run_ingest() -> int:
             f"duration_ms={counter.duration_ms} error={redact(msg)}"
         )
         append_run_log(LOG_PATH, line)
+        _run_state(
+            "run-fail",
+            f"{_error_code_label(exc, code)}: {redact(msg)[:200]}",
+            "--code",
+            _error_code_label(exc, code),
+        )
         print(f"inbox_precheck: {status}: {redact(msg)}")
         lock.release()
         return code
@@ -473,7 +555,10 @@ def run_ingest() -> int:
     append_run_log(LOG_PATH, line)
     errors = stats["errors"]
     if errors:
+        _run_state("run-fail", f"FILE_ERRORS: {errors} file error(s) in ingest tick", "--code", "FILE_ERRORS")
         print("[CRON_FAILURE]")
+    else:
+        _run_state("run-success")
     print(
         f"inbox: found={stats['found']} created={stats['created']} idem={stats['idem']} "
         f"moved={stats['moved']} rejected={stats['rejected']} errors={errors}"
