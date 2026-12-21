@@ -112,6 +112,57 @@
       "used_by": [
         "cron:ea0aeb679760"
       ]
+    },
+    {
+      "name": "status_board",
+      "kind": "script",
+      "path": "helpers/scripts/status_board.py",
+      "runtime": "/opt/hermes/.venv/bin/python",
+      "purpose": "Render the deterministic 4-slot cron status board ([CRON][GDrive][BOARD][GIT]) from local state only (quota ledger, cron executions, kanban.db, 4 local git repos).",
+      "invocation": "/opt/hermes/.venv/bin/python helpers/scripts/status_board.py [--details|--json|--fixture quiet|quota|mixed]",
+      "read_only_remote": true,
+      "writes": [
+        "/opt/data/state/status_board_state.json",
+        "/opt/data/state/status_board_events.jsonl"
+      ],
+      "env_vars": [
+        "STATUS_BOARD_STATE",
+        "STATUS_BOARD_EVENTS",
+        "STATUS_BOARD_KANBAN_DB",
+        "STATUS_BOARD_EXECUTIONS_DB",
+        "STATUS_BOARD_JOBS_JSON",
+        "STATUS_BOARD_WORKSPACE"
+      ],
+      "used_by": [
+        "cron:8d548e868aab",
+        "cron:35318e83e806"
+      ]
+    },
+    {
+      "name": "triage_precheck",
+      "kind": "script",
+      "path": "helpers/scripts/triage_precheck.py",
+      "runtime": "/opt/hermes/.venv/bin/python",
+      "purpose": "Wake gate for the Kanban board triage cron: read-only kanban.db snapshot + gh pr list signatures (agent_tracker, nixy-edge) + origin/main heads; prints {\"wakeAgent\": false} unless blocked/review card, new task_events, stale running heartbeat, new green PR, PR change, or the daily deep check is due.",
+      "invocation": "/opt/hermes/.venv/bin/python helpers/scripts/triage_precheck.py [--dry-run|--force-deep|--self-test]",
+      "read_only_remote": true,
+      "writes": [
+        "/opt/data/state/triage-precheck.json",
+        "/opt/data/hermes_one/logs/triage_precheck.log"
+      ],
+      "env_vars": [
+        "KANBAN_DB_PATH",
+        "TRIAGE_PRECHECK_STATE",
+        "TRIAGE_PRECHECK_LOG",
+        "TRIAGE_PRECHECK_REPOS",
+        "TRIAGE_PRECHECK_ORG",
+        "TRIAGE_PRECHECK_STALE_HEARTBEAT_S",
+        "TRIAGE_PRECHECK_DEEP_INTERVAL_S",
+        "TRIAGE_PRECHECK_WORKSPACE"
+      ],
+      "used_by": [
+        "cron:35318e83e806"
+      ]
     }
   ]
 }
