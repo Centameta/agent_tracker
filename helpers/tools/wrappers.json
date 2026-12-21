@@ -64,6 +64,54 @@
       "deprecated": true,
       "deprecated_since": "2026-12-21",
       "deprecated_reason": "Unused (used_by: [], zero callers in cron/jobs.json, scripts or tests). Archived under helpers/scripts/_archive/; Drive health is now covered by quota_guard.py + pull_drive.py / inbox_precheck.py pre-run gates."
+    },
+    {
+      "name": "report_delta",
+      "kind": "script",
+      "path": "helpers/scripts/report_delta.py",
+      "runtime": "/opt/hermes/.venv/bin/python",
+      "purpose": "Publish a routine report and its delta (vs the previous published report) to Google Drive Hermes/reports/<routine>/; fetch-latest downloads the newest report for agent comparison.",
+      "invocation": "/opt/hermes/.venv/bin/python helpers/scripts/report_delta.py publish --routine <routine> --date <YYYY-MM-DD> --report-file <path>",
+      "read_only_remote": false,
+      "writes": [
+        "Drive Hermes/reports/<routine>/<date>-report.md",
+        "Drive Hermes/reports/<routine>/<date>-delta.md",
+        "$QUOTA_LEDGER_DB"
+      ],
+      "env_vars": [
+        "HERMES_HOME",
+        "QUOTA_*"
+      ],
+      "used_by": [
+        "cron:ea0aeb679760",
+        "cron:327779e2fa11",
+        "cron:e314bc598be1",
+        "cron:3d13d38bb144",
+        "cron:f91ea5e7d9fa",
+        "cron:bf06eea8ca08"
+      ]
+    },
+    {
+      "name": "system_report_daily",
+      "kind": "script",
+      "path": "helpers/scripts/system_report_daily.py",
+      "runtime": "python3",
+      "purpose": "Daily system-report cron entry: runs system_report_collect --mode daily, prints the Markdown, then publishes report+delta to Drive Hermes/reports/daily-system/.",
+      "invocation": "python3 helpers/scripts/system_report_daily.py",
+      "read_only_remote": false,
+      "writes": [
+        "$HERMES_ONE_ROOT/reports/daily/daily_system_<day>.md",
+        "$HERMES_ONE_ROOT/reports/snapshots/<day>.json",
+        "Drive Hermes/reports/daily-system/"
+      ],
+      "env_vars": [
+        "HERMES_HOME",
+        "SYSTEM_REPORT_*",
+        "QUOTA_*"
+      ],
+      "used_by": [
+        "cron:ea0aeb679760"
+      ]
     }
   ]
 }

@@ -28,6 +28,7 @@ if str(SCRIPT_DIR) not in sys.path:
 from tools.connectors.dispatch import dispatch_connector_call  # noqa: E402
 
 import quota_guard  # noqa: E402
+import report_delta  # noqa: E402
 from drive_common import (  # noqa: E402
     ApiCounter,
     RunLock,
@@ -434,6 +435,15 @@ def _run(args: argparse.Namespace, started: float) -> int:
         drive_status = "PASS"
         drive_detail = f"{'Updated' if action == 'updated' else 'Created'} `preflight-check.md` in `{facts['date']}/`"
         drive_action = "`none`"
+        # Publish into Hermes/reports/preflight/ (report + delta vs previous pre-flight).
+        try:
+            pub = report_delta.publish_report("preflight", facts["date"], report)
+            drive_detail += f" · reports/preflight delta baseline {pub.get('baseline') or 'none'}"
+        except Exception as pub_exc:  # noqa: BLE001
+            log(
+                f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} status=delta_publish_failed "
+                f"error={_redact(pub_exc)[:160]}"
+            )
         # The upload response already confirms the file id; the readback above
         # confirms placement (folder + name). A second upload + readback pass
         # only rewrote the cosmetic Drive-status row and added a redundant call,
