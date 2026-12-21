@@ -27,9 +27,18 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from tools.connectors.dispatch import dispatch_connector_call  # noqa: E402
 
-from drive_common import ApiCounter, RunLock  # noqa: E402
+import quota_guard  # noqa: E402
+from drive_common import (  # noqa: E402
+    ApiCounter,
+    RunLock,
+    classify_error,
+    is_retryable_5xx,
+    retry_backoff_delay,
+)
 
-counter = ApiCounter()
+PREFLIGHT_JOB_ID = os.environ.get("PREFLIGHT_JOB_ID", "327779e2fa11")
+# High priority: pre-flight publishes are critical calls, never shed at SOFT_STOP.
+counter = ApiCounter(job_id=PREFLIGHT_JOB_ID, priority="high", caller_type="script")
 PREFLIGHT_LOCK = Path(os.environ.get("PREFLIGHT_PUBLISH_LOCK", "/opt/data/state/preflight-publish.lock"))
 
 REPORTS_FOLDER_ID = os.environ.get("PREFLIGHT_REPORTS_FOLDER_ID", "1aZ3ZrXObelZ6QWtTzoHynNozQ058Wufc")
@@ -52,37 +61,98 @@ def _redact(text: object) -> str:
 
 
 def call_tool(name: str, arguments: dict) -> dict:
-    """Dispatch one Drive connector call and count it (success or failure)."""
-    try:
-        raw = dispatch_connector_call(name, arguments, f"preflight-publish-{uuid.uuid4().hex[:12]}")
-    except Exception as exc:  # noqa: BLE001
-        counter.note(name, ok=False)
-        raise ConnectorError(_redact(exc)) from exc
-    try:
-        payload = json.loads(raw) if isinstance(raw, str) else raw
-    except Exception as exc:  # noqa: BLE001
-        counter.note(name, ok=False)
-        raise ConnectorError("connector returned non-JSON response", "BAD_RESPONSE") from exc
-    if not isinstance(payload, dict):
-        counter.note(name, ok=False)
-        raise ConnectorError("connector returned unexpected payload", "BAD_RESPONSE")
-    err = payload.get("error")
-    if err:
-        counter.note(name, ok=False)
-        msg = err.get("message") if isinstance(err, dict) else err
-        code = str(err.get("code") or "API_ERROR") if isinstance(err, dict) else "API_ERROR"
-        raise ConnectorError(_redact(msg), code)
-    counter.note(name, ok=True)
-    resp = payload.get("response")
-    if isinstance(resp, dict):
-        if resp.get("successful") is False:
-            counter.note(name, ok=False)
-            e = resp.get("error") or {}
-            msg = e.get("message") if isinstance(e, dict) else e
-            code = str(e.get("code") or "API_ERROR") if isinstance(e, dict) else "API_ERROR"
-            raise ConnectorError(_redact(msg), code)
-        return resp.get("data") if "data" in resp else resp
-    return payload
+    """Dispatch one Drive connector call, gated and recorded by quota_guard.
+
+    Every outbound attempt is recorded in the shared UTC ledger (including
+    retries and failures); 502/503/504 get a bounded wrapper retry. Raises
+    quota_guard.QuotaBlocked when the circuit is open or soft-stopped.
+    """
+    parts = name.split("__")
+    connector = parts[1] if name.startswith("connectors__") and len(parts) >= 3 else "googledrive"
+    short_op = parts[-1] if name.startswith("connectors__") else name.split(".")[-1]
+    job_id = getattr(counter, "job_id", PREFLIGHT_JOB_ID)
+    priority = getattr(counter, "priority", "high")
+    caller_type = getattr(counter, "caller_type", "script")
+    dry_run = bool(getattr(counter, "dry_run", False))
+    max_retries = quota_guard.max_5xx_retries()
+    attempt = 0
+    while True:
+        gate = quota_guard.check(connector, job_id, priority, op=short_op, dry_run=dry_run, caller_type=caller_type)
+        if not gate.allowed:
+            raise quota_guard.QuotaBlocked(
+                gate.decision,
+                gate.reason,
+                day_count=gate.calls_today,
+                open_until_utc=gate.open_until_utc,
+                connector=connector,
+            )
+        if gate.warning:
+            counter.quota_warnings += 1
+            print(
+                f"QUOTA_WARN connector={connector} calls_today={gate.calls_today}/{gate.daily_limit} "
+                f"warn_threshold={gate.warn_threshold} job_id={job_id}",
+                file=sys.stderr,
+            )
+        started = time.monotonic()
+        failure = None
+        data = None
+        payload = None
+        try:
+            raw = dispatch_connector_call(name, arguments, f"preflight-publish-{uuid.uuid4().hex[:12]}")
+        except Exception as exc:  # noqa: BLE001
+            failure = ("CONNECTOR_ERROR", _redact(exc), None)
+            raw = None
+        if failure is None:
+            try:
+                payload = json.loads(raw) if isinstance(raw, str) else raw
+            except Exception:  # noqa: BLE001
+                failure = ("BAD_RESPONSE", "connector returned non-JSON response", None)
+            if failure is None and not isinstance(payload, dict):
+                failure = ("BAD_RESPONSE", "connector returned unexpected payload", None)
+            if failure is None:
+                err = payload.get("error")
+                if err:
+                    msg = err.get("message") if isinstance(err, dict) else err
+                    code = str(err.get("code") or "API_ERROR") if isinstance(err, dict) else "API_ERROR"
+                    req = err.get("request_id") if isinstance(err, dict) else None
+                    failure = (code, _redact(msg), req)
+                else:
+                    resp = payload.get("response")
+                    if isinstance(resp, dict):
+                        if resp.get("successful") is False:
+                            e = resp.get("error") or {}
+                            msg = e.get("message") if isinstance(e, dict) else e
+                            code = str(e.get("code") or "API_ERROR") if isinstance(e, dict) else "API_ERROR"
+                            req = e.get("request_id") if isinstance(e, dict) else None
+                            failure = (code, _redact(msg), req)
+                        else:
+                            data = resp.get("data") if "data" in resp else resp
+                    else:
+                        data = payload
+        latency_ms = int((time.monotonic() - started) * 1000)
+        if failure is None:
+            counter.note(short_op, ok=True)
+            quota_guard.record(
+                connector=connector, op=short_op, status="OK", job_id=job_id, caller_type=caller_type,
+                request_id=(payload.get("request_id") if isinstance(payload, dict) else None),
+                latency_ms=latency_ms, retry_count=attempt, dry_run=dry_run,
+            )
+            return data
+        code, message, req_id = failure
+        status, error_code = classify_error(code, message)
+        counter.note(short_op, ok=False)
+        rec = quota_guard.record(
+            connector=connector, op=short_op, status=status, error_code=error_code, job_id=job_id,
+            caller_type=caller_type, request_id=req_id, latency_ms=latency_ms,
+            retry_count=attempt, dry_run=dry_run,
+        )
+        if rec.alert:
+            counter.quota_alerts += 1
+        if is_retryable_5xx(code, message) and attempt < max_retries:
+            time.sleep(retry_backoff_delay(attempt + 1))
+            attempt += 1
+            continue
+        raise ConnectorError(message, code)
 
 
 def is_rate_limit(exc: ConnectorError) -> bool:
@@ -353,6 +423,15 @@ def _run(args: argparse.Namespace, started: float) -> int:
         # confirms placement (folder + name). A second upload + readback pass
         # only rewrote the cosmetic Drive-status row and added a redundant call,
         # so it is removed: one write + one readback per run.
+    except quota_guard.QuotaBlocked as exc:
+        # Non-storm skip: circuit open (or soft stop). Zero outbound calls, exit 0.
+        print(f"preflight-publish: {exc.decision} (quota guard) reason={_redact(exc.reason)}")
+        log(
+            f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} status={exc.decision} "
+            f"reason={_redact(exc.reason)} api_calls={_api_counts()} api_total={counter.total} "
+            f"api_errors={counter.errors}"
+        )
+        return 0
     except ConnectorError as exc:
         report = build_report(facts, "FAIL", _redact(exc.message)[:120], f"`{exc.code}`")
         print(report, end="")

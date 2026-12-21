@@ -41,6 +41,7 @@ if str(SCRIPT_DIR) not in sys.path:
 from drive_common import (  # noqa: E402
     ApiCounter,
     ConnectorError,
+    QuotaBlocked,
     RunLock,
     append_run_log,
     atomic_write_json,
@@ -50,6 +51,7 @@ from drive_common import (  # noqa: E402
     redact,
 )
 
+PULL_JOB_ID = os.environ.get("PULL_DRIVE_JOB_ID", "173533a81db1")
 ROOT_ID = os.environ.get("PULL_DRIVE_ROOT_ID", "1luuM3TG75ibDnQhHmGDrp_834IBmZELq")
 TARGET = Path(os.environ.get("PULL_DRIVE_TARGET", "/opt/data/hermes_one/drive"))
 STATE_PATH = Path(os.environ.get("PULL_DRIVE_STATE", "/opt/data/hermes_one/state/pull_drive_state.json"))
@@ -487,7 +489,9 @@ def main() -> int:
     ap.add_argument("--prune-dry-run", action="store_true", help="report stale/untracked mirror files; delete nothing")
     args = ap.parse_args()
 
-    counter = ApiCounter()
+    # Low priority: shed first (SOFT_STOP) while the last 15% is reserved for
+    # critical inbox/preflight calls; dry-run still performs live reads.
+    counter = ApiCounter(job_id=PULL_JOB_ID, priority="low", caller_type="script", dry_run=args.prune_dry_run)
     started = time.monotonic()
     state = load_state(STATE_PATH)
 
@@ -515,6 +519,8 @@ def main() -> int:
         state["last_run_at"] = utcnow()
         try:
             run_changes_mode(counter, state, stats)
+        except QuotaBlocked:
+            raise
         except Exception as exc:  # noqa: BLE001 -- changes API unavailable: fall back to Option B
             msg = str(exc)
             code = exc.code if isinstance(exc, ConnectorError) else ""
@@ -555,6 +561,23 @@ def main() -> int:
         save_state(state)
     except SystemExit:
         raise
+    except QuotaBlocked as exc:
+        # Non-storm skip: quota circuit is open (or soft-stopped). Zero outbound
+        # calls, exit 0 so cron does not raise a noisy [CRON_FAILURE].
+        status = exc.decision
+        list_calls = counter.ops.get("GET_CHANGES_START_PAGE_TOKEN", 0) + counter.ops.get("LIST_CHANGES", 0) + counter.ops.get("FIND_FILE", 0)
+        meta_calls = sum(v for k, v in counter.ops.items() if k not in ("GET_CHANGES_START_PAGE_TOKEN", "LIST_CHANGES", "FIND_FILE", "DOWNLOAD_FILE", "EXPORT_GOOGLE_WORKSPACE_FILE"))
+        download_calls = counter.ops.get("DOWNLOAD_FILE", 0) + counter.ops.get("EXPORT_GOOGLE_WORKSPACE_FILE", 0)
+        line = (
+            f"{utcnow()} pull_drive status={status} mode={mode} "
+            f"api_list_calls={list_calls} api_meta_calls={meta_calls} api_download_calls={download_calls} "
+            f"api_errors={counter.errors} skipped={stats['skipped']} downloaded={stats['downloaded']} "
+            f"duration_ms={counter.duration_ms} reason={redact(exc.reason)}"
+        )
+        append_run_log(LOG_PATH, line)
+        print(f"pull_drive: {status} (quota guard) reason={redact(exc.reason)}")
+        lock.release()
+        return 0
     except Exception as exc:  # noqa: BLE001
         status = "error"
         code = 3
