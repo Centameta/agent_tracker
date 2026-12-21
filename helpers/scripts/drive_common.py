@@ -216,6 +216,12 @@ def atomic_write_text(path: str | Path, text: str) -> None:
 def append_run_log(path: str | Path, line: str) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    try:  # size-based rotation (2 MB x 5 gzip backups); never blocks logging
+        import rotate_logs
+
+        rotate_logs.maybe_rotate(path)
+    except Exception:
+        pass
     with open(path, "a", encoding="utf-8") as fh:
         fh.write(line.rstrip("\n") + "\n")
 

@@ -528,6 +528,12 @@ def _append_log(path: str, line: str) -> None:
     try:
         p = Path(path)
         p.parent.mkdir(parents=True, exist_ok=True)
+        try:  # size-based rotation (2 MB x 5 gzip backups)
+            import rotate_logs
+
+            rotate_logs.maybe_rotate(p)
+        except Exception:
+            pass
         with p.open("a", encoding="utf-8") as fh:
             fh.write(line + "\n")
     except OSError:
