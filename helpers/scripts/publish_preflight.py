@@ -358,6 +358,12 @@ def build_report(facts: dict, drive_status: str, drive_detail: str, drive_action
 def log(line: str) -> None:
     try:
         LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        try:  # size-based rotation (2 MB x 5 gzip backups)
+            import rotate_logs
+
+            rotate_logs.maybe_rotate(LOG_FILE)
+        except Exception:
+            pass
         with LOG_FILE.open("a", encoding="utf-8") as fh:
             fh.write(line + "\n")
     except OSError:
@@ -371,6 +377,15 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     started = time.monotonic()
+    if not args.dry_run:
+        # Daily sweep: rotate every Hermes helper log (2 MB x 5 gzip backups).
+        # Best-effort, lock-protected, never raises; no extra cron job needed.
+        try:
+            import rotate_logs
+
+            rotate_logs.rotate_all()
+        except Exception:
+            pass
     lock = RunLock(PREFLIGHT_LOCK, stale_min=25)
     if not lock.acquire():
         ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())

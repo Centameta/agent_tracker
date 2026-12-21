@@ -49,10 +49,10 @@
     {
       "name": "check_drive_access",
       "kind": "script",
-      "path": "helpers/scripts/check_drive_access.py",
+      "path": "helpers/scripts/_archive/check_drive_access.py",
       "runtime": "/opt/hermes/.venv/bin/python",
       "purpose": "Fast read-only Google Drive connector health check: minimal FIND_FILE call against configured folder.",
-      "invocation": "/opt/hermes/.venv/bin/python helpers/scripts/check_drive_access.py",
+      "invocation": "/opt/hermes/.venv/bin/python helpers/scripts/_archive/check_drive_access.py",
       "read_only_remote": true,
       "writes": [],
       "env_vars": [
@@ -60,7 +60,10 @@
         "CHECK_DRIVE_FOLDER_ID",
         "PULL_DRIVE_ROOT_ID"
       ],
-      "used_by": []
+      "used_by": [],
+      "deprecated": true,
+      "deprecated_since": "2026-12-21",
+      "deprecated_reason": "Unused (used_by: [], zero callers in cron/jobs.json, scripts or tests). Archived under helpers/scripts/_archive/; Drive health is now covered by quota_guard.py + pull_drive.py / inbox_precheck.py pre-run gates."
     }
   ]
 }

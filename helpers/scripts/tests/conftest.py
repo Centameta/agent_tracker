@@ -30,5 +30,7 @@ def _isolate_quota_guard(tmp_path, monkeypatch):
     monkeypatch.setenv("QUOTA_CONFIG_PATH", str(tmp_path / "quota_config.json"))
     monkeypatch.setenv("QUOTA_LOCK_PATH", str(tmp_path / "quota_guard.lock"))
     monkeypatch.setenv("QUOTA_EVENT_LOG", str(tmp_path / "quota_guard.log"))
+    monkeypatch.setenv("ROTATE_LOGS_LOCK", str(tmp_path / "rotate-logs.lock"))
+    monkeypatch.setenv("HERMES_ONE_LOGS_DIR", str(tmp_path / "logs"))
     for name in _QUOTA_ENV:
         monkeypatch.delenv(name, raising=False)

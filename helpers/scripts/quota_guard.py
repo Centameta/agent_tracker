@@ -304,6 +304,12 @@ def _log_event(line: str, now_dt: datetime) -> None:
     try:
         path = event_log_path()
         path.parent.mkdir(parents=True, exist_ok=True)
+        try:  # size-based rotation (2 MB x 5 gzip backups)
+            import rotate_logs
+
+            rotate_logs.maybe_rotate(path)
+        except Exception:
+            pass
         with open(path, "a", encoding="utf-8") as fh:
             fh.write(f"{_iso(now_dt)} {line}\n")
     except OSError:
