@@ -1,8 +1,8 @@
 # Active Schedules & Routines
 
 Hermes cron jobs for profile `default` on this node, regenerated from live
-`/opt/data/cron/jobs.json` on **2026-12-21 04:40 UTC** (7 jobs, `updated_at`
-`2026-12-21T04:35:00Z`). All schedules are in **UTC** (every job carries
+`/opt/data/cron/jobs.json` on **2026-12-21 05:05 UTC** (8 jobs, `updated_at`
+`2026-12-21T05:02:22Z`). All schedules are in **UTC** (every job carries
 `timezone: UTC`; the scheduler timezone is `UTC`). PST = UTC-8, PDT = UTC-7.
 
 ## Job table
@@ -15,19 +15,20 @@ Hermes cron jobs for profile `default` on this node, regenerated from live
 | `35318e83e806` | Kanban board triage | `5 */2 * * *` | every 2 h at :05 | 22:05 (prev day) / 23:05 … | Agent | skills `kanban-board-triage`, `hermes-kanban-task-management`, `github` | `inbox` | 0 (no Drive prompt; `gh`/git only) | Hermes per-job run guard (non-blocking: a second tick logs `Job '…' already running — skipping`) + fire claim in `jobs.json` | provider errors recorded in `cron/usage_audit.jsonl` + `executions.db`; `cron_incidents` on repeated failures |
 | `bf06eea8ca08` | News for daystart | `0 8 * * 1-5` | weekdays 08:00 | 00:00 / 01:00 | Agent | none (prompt; web search watchlist) | `push,bot-chat:default` | 0 | Hermes per-job run guard | failure delivered to `deliver` target; `failure_streak`/`cron_incidents` |
 | `151b2cce08f6` | Morning briefing | `45 8 * * *` — **PAUSED** 2026-12-21 04:35 UTC | would be daily 08:45 | 00:45 / 01:45 | Agent | none (prompt; calendar/weather/mail — connectors not connected) | `push,bot-chat:default` | 0 (paused; previously attempted unconnected calendar/mail connectors) | n/a while paused | paused (`enabled=false`, `state=paused`); resume with `hermes cron resume 151b2cce08f6` |
-| `ea0aeb679760` | Daily task report | `0 9 * * *` | daily 09:00 | 01:00 / 02:00 | Agent | **no skill** (`weekly-review-planning` detached 2026-12-21); writes `/opt/data/hermes_one/reports/daily/<YYYY-MM-DD>-daily-task-report.md` | `push,bot-chat:default` | 0 (local-only; never touches Drive or the mirror) | Hermes per-job run guard | failure delivered to `deliver` target; cutoff/state in `/opt/data/hermes_one/state/daily-task-report.json` |
+| `ea0aeb679760` | Daily system report | `0 9 * * *` | daily 09:00 | 01:00 / 02:00 | **No-agent script** | `script: system_report_collect.py` (`--mode daily`, last complete UTC day) | `push,bot-chat:default` | **0** (reporting never imports the Drive connector; local ledger/DBs only) | Hermes per-job run guard + atomic snapshot/report writes | non-zero exit → `cron_incidents`; script stdout = the ≤1-screen report; outputs `hermes_one/reports/{snapshots,daily}/…` + `issue_state.json` + `state/system_report_heartbeat.json` |
+| `e314bc598be1` | system-report-weekly | `0 10 * * 1` | Mondays 10:00 | 02:00 / 03:00 | Agent + pre-run script | `script: system_report_weekly_diff.py` (prints `weekly_diff_<day>.json`) → lean turn writes `reports/weekly/system_report_<day>.md` | `push,bot-chat:default` | **0** (reads the local diff JSON + `known_issues.txt` only) | Hermes per-job run guard | pre-run non-zero exit → tick failed, agent not spawned; agent reads only the diff JSON |
 
 ## Collision check (LLM jobs)
 
-Minutes used by agent jobs: `:00` (news, 08:00 weekdays; daily report, 09:00),
-`:20` and `:50` (inbox, hourly), `:05` (triage, every 2 h). The paused
-briefing would have used `:45`. **No two LLM jobs share a minute**, so the
-provider's `HTTP 429: subscription allows 1 request at a time` guard is not
-provoked by simultaneous fires. Script jobs (`01:00`, `:15` even hours) use
-no LLM requests; `01:00` is the only overlap with an agent slot and that slot
-is empty. A job that overruns into the next slot is the only remaining
-collision source — the per-job run guard prevents same-job stacking, and the
-triage cadence (`*/2`) leaves 115 minutes between ticks.
+Minutes used by agent jobs: `:00` (news, 08:00 weekdays; weekly system report,
+Mondays 10:00 — 2 h apart), `:20` and `:50` (inbox, hourly), `:05` (triage,
+every 2 h). The paused briefing would have used `:45`. **No two LLM jobs share
+an (hour, minute) slot**, so the provider's `HTTP 429: subscription allows 1
+request at a time` guard is not provoked by simultaneous fires. Script jobs
+(`01:00` pre-flight, `09:00` daily system report, `:15` even-hour Drive pull)
+use no LLM requests. A job that overruns into the next slot is the only
+remaining collision source — the per-job run guard prevents same-job stacking,
+and the triage cadence (`*/2`) leaves 115 minutes between ticks.
 
 ## Notes
 
@@ -61,10 +62,20 @@ triage cadence (`*/2`) leaves 115 minutes between ticks.
   Each log writer self-rotates through `drive_common.append_run_log`, and
   `publish_preflight.py` runs a full sweep at 01:00 UTC (no extra cron job).
 - **Local report ownership:** cron `ea0aeb679760` owns
-  `/opt/data/hermes_one/reports/daily/`. `/opt/data/hermes_one/drive/` is the
-  `pull_drive.py` mirror — nothing else writes there, and Drive uploads are
-  opt-in only (`helpers/config/schedules.md` + `kanban-reporting` skill
-  "Ownership Boundary").
+  `/opt/data/hermes_one/reports/daily/` (`daily_system_<YYYY-MM-DD>.md` +
+  `reports/snapshots/<YYYY-MM-DD>.json`); cron `e314bc598be1` owns
+  `/opt/data/hermes_one/reports/weekly/` and `reports/snapshots/weekly_diff_<YYYY-MM-DD>.json`.
+  `/opt/data/hermes_one/drive/` is the `pull_drive.py` mirror — nothing else
+  writes there, and Drive uploads are opt-in only (`helpers/config/schedules.md`
+  + `kanban-reporting` skill "Ownership Boundary").
+- **System report pipeline (step 5):** collection is deterministic
+  (`helpers/scripts/system_report_collect.py`, 0 LLM tokens, 0 Drive calls),
+  synthesis is one lean weekly turn. Suppress known-benign findings by adding
+  `<issue_key>  # <reason>` lines to
+  `/opt/data/hermes_one/reports/known_issues.txt`; open issues age in
+  `issue_state.json` (`NEW` / `OPEN (Nw)` / `REGRESSED` / `RESOLVED` /
+  `SUPPRESSED`). The dead-man heartbeat is
+  `/opt/data/state/system_report_heartbeat.json`.
 - **Operator checklist (not observable from inside this container):**
   - [ ] Host-side Compose maps the webapp to loopback only:
         `127.0.0.1:9120:9120` (the container binds `webapp.host: 0.0.0.0` +
