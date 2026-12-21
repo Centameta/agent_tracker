@@ -21,12 +21,19 @@ from pathlib import Path
 
 os.environ.setdefault("HERMES_HOME", "/opt/data")
 sys.path.insert(0, "/opt/hermes")
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
 
 from tools.connectors.dispatch import dispatch_connector_call  # noqa: E402
 
+from drive_common import ApiCounter, RunLock  # noqa: E402
+
+counter = ApiCounter()
+PREFLIGHT_LOCK = Path(os.environ.get("PREFLIGHT_PUBLISH_LOCK", "/opt/data/state/preflight-publish.lock"))
+
 REPORTS_FOLDER_ID = os.environ.get("PREFLIGHT_REPORTS_FOLDER_ID", "1aZ3ZrXObelZ6QWtTzoHynNozQ058Wufc")
 LOG_FILE = Path(os.environ.get("PREFLIGHT_PUBLISH_LOG", "/opt/data/hermes_one/logs/preflight_publish.log"))
-SCRIPT_DIR = Path(__file__).resolve().parent
 PREFLIGHT_SCRIPT = SCRIPT_DIR / "preflight-check.sh"
 
 
@@ -45,24 +52,31 @@ def _redact(text: object) -> str:
 
 
 def call_tool(name: str, arguments: dict) -> dict:
+    """Dispatch one Drive connector call and count it (success or failure)."""
     try:
         raw = dispatch_connector_call(name, arguments, f"preflight-publish-{uuid.uuid4().hex[:12]}")
     except Exception as exc:  # noqa: BLE001
+        counter.note(name, ok=False)
         raise ConnectorError(_redact(exc)) from exc
     try:
         payload = json.loads(raw) if isinstance(raw, str) else raw
     except Exception as exc:  # noqa: BLE001
+        counter.note(name, ok=False)
         raise ConnectorError("connector returned non-JSON response", "BAD_RESPONSE") from exc
     if not isinstance(payload, dict):
+        counter.note(name, ok=False)
         raise ConnectorError("connector returned unexpected payload", "BAD_RESPONSE")
     err = payload.get("error")
     if err:
+        counter.note(name, ok=False)
         msg = err.get("message") if isinstance(err, dict) else err
         code = str(err.get("code") or "API_ERROR") if isinstance(err, dict) else "API_ERROR"
         raise ConnectorError(_redact(msg), code)
+    counter.note(name, ok=True)
     resp = payload.get("response")
     if isinstance(resp, dict):
         if resp.get("successful") is False:
+            counter.note(name, ok=False)
             e = resp.get("error") or {}
             msg = e.get("message") if isinstance(e, dict) else e
             code = str(e.get("code") or "API_ERROR") if isinstance(e, dict) else "API_ERROR"
@@ -280,13 +294,30 @@ def log(line: str) -> None:
         pass
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dry-run", action="store_true", help="print report, skip Drive upload")
     ap.add_argument("--script", default=str(PREFLIGHT_SCRIPT))
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     started = time.monotonic()
+    lock = RunLock(PREFLIGHT_LOCK, stale_min=25)
+    if not lock.acquire():
+        ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        print("preflight-publish: another run holds the lock; exiting cleanly (status=locked)")
+        log(f"{ts} status=locked api_calls={{}} api_total=0 api_errors=0 duration_ms=0")
+        return 0
+    try:
+        return _run(args, started)
+    finally:
+        lock.release()
+
+
+def _api_counts() -> str:
+    return json.dumps(dict(sorted(counter.ops.items())), separators=(",", ":"))
+
+
+def _run(args: argparse.Namespace, started: float) -> int:
     try:
         proc = subprocess.run(["bash", args.script], capture_output=True, text=True, timeout=240)
         out = proc.stdout or ""
@@ -294,7 +325,7 @@ def main() -> int:
             raise RuntimeError(f"preflight script failed (rc={proc.returncode}): {proc.stderr[:200]}")
     except Exception as exc:  # noqa: BLE001
         print(f"error running preflight script: {_redact(exc)}", file=sys.stderr)
-        log(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} status=error error=script_failed")
+        log(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} status=error error=script_failed api_calls={_api_counts()} api_total={counter.total} api_errors={counter.errors}")
         return 3
 
     facts = parse_preflight(out)
@@ -303,6 +334,8 @@ def main() -> int:
         return 0
 
     drive_status, drive_detail, drive_action = "FAIL", "not uploaded", "`upload failed`"
+    fid = None
+    action = None
     try:
         date_folder = find_folder(REPORTS_FOLDER_ID, facts["date"])
         if not date_folder:
@@ -316,22 +349,21 @@ def main() -> int:
         drive_status = "PASS"
         drive_detail = f"{'Updated' if action == 'updated' else 'Created'} `preflight-check.md` in `{facts['date']}/`"
         drive_action = "`none`"
-        # rewrite only if drive row changed (it was already PASS in uploaded copy)
-        report = build_report(facts, drive_status, drive_detail, drive_action)
-        upload_file(date_folder, "preflight-check.md", report)
-        check = find_file(date_folder, "preflight-check.md")
-        if not check or check.get("id") != fid:
-            raise ConnectorError("readback failed after status update", "VERIFY_FAILED")
+        # The upload response already confirms the file id; the readback above
+        # confirms placement (folder + name). A second upload + readback pass
+        # only rewrote the cosmetic Drive-status row and added a redundant call,
+        # so it is removed: one write + one readback per run.
     except ConnectorError as exc:
         report = build_report(facts, "FAIL", _redact(exc.message)[:120], f"`{exc.code}`")
         print(report, end="")
-        log(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} status=error error={exc.code}: {_redact(exc.message)[:200]}")
+        log(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} status=error error={exc.code}: {_redact(exc.message)[:200]} api_calls={_api_counts()} api_total={counter.total} api_errors={counter.errors}")
         return 75 if is_rate_limit(exc) else 2
 
     duration_ms = round((time.monotonic() - started) * 1000)
     print(report, end="")
     log(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} date={facts['date']} status=ok "
-        f"file_id={fid} duration_ms={duration_ms}")
+        f"file_id={fid} action={action} duration_ms={duration_ms} "
+        f"api_calls={_api_counts()} api_total={counter.total} api_errors={counter.errors}")
     return 0
 
 
