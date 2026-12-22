@@ -348,7 +348,7 @@ cd /workspace/agent_tracker
   python3 helpers/scripts/release.py order
   echo "### release.py audit"
   python3 helpers/scripts/release.py audit || true
-} > docs/release-dryrun.log
+} > docs/release-dryrun.txt
 ```
 
 The dry-run log is read-only evidence: it runs `check`, `bump` (dry run),
@@ -405,7 +405,7 @@ Known drift reported by `release.py audit` at adoption (warnings, not errors):
 
 - Tooling: `helpers/scripts/release.py`
 - Tests: `helpers/scripts/tests/test_release.py`
-- Dry-run evidence: `docs/release-dryrun.log`
+- Dry-run evidence: `docs/release-dryrun.txt`
 - Helper index: `helpers/scripts/README.md`, `helpers/tools/wrappers.json`
 - Master index: `docs/INDEX.md` (§2.1, §2.6, §6.2, §8)
 - Repo-specific runbooks: `labwired/RELEASE_PROCESS.md`,

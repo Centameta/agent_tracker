@@ -1,0 +1,527 @@
+# Release protocol dry-run verification
+
+Generated: 2026-12-22 03:00 UTC
+Helper: helpers/scripts/release.py (branch task/versioning-release-protocol)
+
+Read-only evidence: every command below is a dry run or a read-only check. No
+repository file, branch, or tag is modified. The automated proof (bump --apply,
+changelog add --apply, tag --apply on temporary fixtures) is
+helpers/scripts/tests/test_release.py (37 tests).
+
+## 1. check (all four repos)
+
+$ release.py --repo /workspace/agent_tracker check
+agent_tracker: version 0.1.0 (source VERSION), latest tag: none
+  info: no release tags yet; 0.1.0 is the prepared baseline
+  status: ok
+[exit 0]
+
+$ release.py --repo /workspace/nixy-edge check
+nixy-edge: version 0.2.0 (source Cargo.toml), latest tag: v0.2.0
+  info: 1 member(s) keep independent versions: circuit-core
+  info: at latest release tag v0.2.0
+  warn: Cargo.lock has no entry for workspace member circuit-lab
+  status: ok
+[exit 0]
+
+$ release.py --repo /workspace/labwired check
+labwired: version 0.26.0 (source Cargo.toml), latest tag: none
+  info: 201 member(s) keep independent versions: ads1115-adc-lab, adxl345-sensor-lab, bme280-weather-lab, demo-blinky, ds3231-rtc-lab, epaper-tricolor-lab, firmware-adafruit-feather-rp2350-smoke, firmware-andes-ae350-n25-smoke ...
+  info: no release tags yet; 0.26.0 is the prepared baseline
+  warn: CHANGELOG.md has no link references (legacy format); bump --apply adds them for new releases
+  warn: Cargo.lock has no entry for workspace member gen-peripherals-manifest
+  status: ok
+[exit 0]
+
+$ release.py --repo /workspace/centameta.com check
+centameta.com: version 0.1.0 (source VERSION), latest tag: v0.1.0
+  info: at latest release tag v0.1.0
+  status: ok
+[exit 0]
+
+## 2. order (cross-repo release order)
+
+$ release.py order
+Cross-repo release order (dependency-first):
+  1. agent_tracker   0.1.0      stage 0  deps: none
+  2. labwired        0.26.0     stage 1  deps: none
+  3. nixy-edge       0.2.0      stage 2  deps: labwired
+  4. centameta.com   0.1.0      stage 3  deps: labwired, nixy-edge
+
+Coordination notes:
+  - agent_tracker is independent (no runtime dependency on the product repos); release it first only when shared release tooling or the protocol changed.
+  - nixy-edge pins labwired at third_party/labwired: tag labwired first, then advance the subtree pin + Cargo.lock and record the labwired version in nixy-edge's changelog before releasing nixy-edge.
+  - centameta.com documents/links nixy-edge: update version references and playground contract notes before releasing centameta.com.
+[exit 0]
+
+## 3. audit (all repos under /workspace)
+
+$ release.py audit
+release audit: /workspace
+  repo            version    latest_tag errors warnings  status
+  agent_tracker   0.1.0      -               0        0  ok
+  labwired        0.26.0     -               0        2  ok
+  nixy-edge       0.2.0      v0.2.0          0        1  ok
+  centameta.com   0.1.0      v0.1.0          0        0  ok
+[exit 0]
+
+## 4. changelog add (dry run, agent_tracker)
+
+$ release.py --repo /workspace/agent_tracker changelog add --type fixed --entry document release dry-run evidence
+changelog add dry-run: agent_tracker ### Fixed
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -6,6 +6,10 @@
+ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+ ## [Unreleased]
++
++### Fixed
++
++- document release dry-run evidence
+
+ ## [0.1.0] - 2026-12-22
+
+dry run: no files written (pass --apply to write)
+[exit 0]
+
+## 5. bump guards: an empty [Unreleased] is refused (dry run)
+
+$ release.py --repo /workspace/agent_tracker bump patch
+error: the [Unreleased] changelog section is empty; nothing to release (pass --allow-empty to override)
+[exit 2]
+
+$ release.py --repo /workspace/nixy-edge bump patch
+error: the [Unreleased] changelog section is empty; nothing to release (pass --allow-empty to override)
+[exit 2]
+
+## 6. bump (dry run, labwired: Cargo.toml + Cargo.lock + CHANGELOG.md)
+
+$ release.py --repo /workspace/labwired bump patch
+bump dry-run: labwired 0.26.0 -> 0.26.1 (2026-12-22)
+  note: Cargo.lock: updated 43 workspace-member package version(s)
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -277,7 +277,7 @@
+ default-members = ["crates/cli", "crates/core", "crates/core/physics", "crates/dap", "crates/loader", "crates/labwired-fuzz"]
+
+ [workspace.package]
+-version = "0.26.0"
++version = "0.26.1"
+ edition = "2021"
+ authors = ["Andrii Shylenko"]
+ license = "MIT"
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1143,7 +1143,7 @@
+
+ [[package]]
+ name = "firmware"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "cortex-m",
+  "cortex-m-rt",
+@@ -1240,7 +1240,7 @@
+
+ [[package]]
+ name = "firmware-ci-fixture"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "cortex-m",
+  "panic-halt",
+@@ -1602,7 +1602,7 @@
+
+ [[package]]
+ name = "firmware-f103-i2c-demo"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "panic-halt",
+ ]
+@@ -1617,7 +1617,7 @@
+
+ [[package]]
+ name = "firmware-f401-demo"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "panic-halt",
+ ]
+@@ -1632,14 +1632,14 @@
+
+ [[package]]
+ name = "firmware-f401cdu6-blackpill-demo"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "panic-halt",
+ ]
+
+ [[package]]
+ name = "firmware-f407-demo"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "panic-halt",
+ ]
+@@ -1674,28 +1674,28 @@
+
+ [[package]]
+ name = "firmware-h563-demo"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "panic-halt",
+ ]
+
+ [[package]]
+ name = "firmware-h563-fullchip-demo"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "panic-halt",
+ ]
+
+ [[package]]
+ name = "firmware-h563-io-demo"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "panic-halt",
+ ]
+
+ [[package]]
+ name = "firmware-hil-showcase"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "panic-halt",
+ ]
+@@ -1761,7 +1761,7 @@
+
+ [[package]]
+ name = "firmware-l476-demo"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "panic-halt",
+ ]
+@@ -1857,46 +1857,46 @@
+
+ [[package]]
+ name = "firmware-mg26-adc"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "panic-halt",
+ ]
+
+ [[package]]
+ name = "firmware-mg26-ble"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "panic-halt",
+ ]
+
+ [[package]]
+ name = "firmware-mg26-bootloader"
+-version = "0.26.0"
++version = "0.26.1"
+
+ [[package]]
+ name = "firmware-mg26-deck"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "panic-halt",
+ ]
+
+ [[package]]
+ name = "firmware-mg26-demo"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "panic-halt",
+ ]
+
+ [[package]]
+ name = "firmware-mg26-i2c"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "panic-halt",
+ ]
+
+ [[package]]
+ name = "firmware-mg26-spi"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "panic-halt",
+ ]
+@@ -2048,7 +2048,7 @@
+
+ [[package]]
+ name = "firmware-nrf52840-obd2-scanner"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "cortex-m",
+  "cortex-m-rt",
+@@ -2200,7 +2200,7 @@
+
+ [[package]]
+ name = "firmware-perf-spin"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "cortex-m-rt",
+  "panic-halt",
+@@ -2208,7 +2208,7 @@
+
+ [[package]]
+ name = "firmware-perf-spin-riscv"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "panic-halt",
+  "riscv-rt",
+@@ -2653,7 +2653,7 @@
+
+ [[package]]
+ name = "firmware-stm32u575-demo"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "panic-halt",
+ ]
+@@ -2672,7 +2672,7 @@
+
+ [[package]]
+ name = "firmware-uart-echo-fixture"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "cortex-m",
+  "panic-halt",
+@@ -3276,7 +3276,7 @@
+
+ [[package]]
+ name = "labwired-arm-system"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "libloading",
+  "sha2",
+@@ -3313,7 +3313,7 @@
+
+ [[package]]
+ name = "labwired-codegen"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "anyhow",
+  "labwired-ir",
+@@ -3324,7 +3324,7 @@
+
+ [[package]]
+ name = "labwired-config"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "anyhow",
+  "human-size",
+@@ -3339,7 +3339,7 @@
+
+ [[package]]
+ name = "labwired-core"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "aes",
+  "anyhow",
+@@ -3383,7 +3383,7 @@
+
+ [[package]]
+ name = "labwired-dap"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "anyhow",
+  "base64 0.21.7",
+@@ -3402,7 +3402,7 @@
+
+ [[package]]
+ name = "labwired-egress-relay"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "anyhow",
+  "labwired-core",
+@@ -3414,7 +3414,7 @@
+
+ [[package]]
+ name = "labwired-fuzz"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "anyhow",
+  "labwired-config",
+@@ -3426,7 +3426,7 @@
+
+ [[package]]
+ name = "labwired-gdbstub"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "anyhow",
+  "gdbstub",
+@@ -3440,7 +3440,7 @@
+
+ [[package]]
+ name = "labwired-hw-oracle"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "anyhow",
+  "clap",
+@@ -3460,7 +3460,7 @@
+
+ [[package]]
+ name = "labwired-hw-oracle-macros"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "labwired-hw-oracle",
+  "proc-macro2",
+@@ -3471,11 +3471,11 @@
+
+ [[package]]
+ name = "labwired-hw-runner"
+-version = "0.26.0"
++version = "0.26.1"
+
+ [[package]]
+ name = "labwired-hw-trace"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "serde",
+  "serde_json",
+@@ -3483,7 +3483,7 @@
+
+ [[package]]
+ name = "labwired-ir"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "serde",
+  "serde_json",
+@@ -3494,7 +3494,7 @@
+
+ [[package]]
+ name = "labwired-loader"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "addr2line 0.21.0",
+  "anyhow",
+@@ -3509,11 +3509,11 @@
+
+ [[package]]
+ name = "labwired-physics"
+-version = "0.26.0"
++version = "0.26.1"
+
+ [[package]]
+ name = "labwired-python"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "anyhow",
+  "labwired-config",
+@@ -3527,7 +3527,7 @@
+
+ [[package]]
+ name = "labwired-wasm"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "anyhow",
+  "cortex-m",
+@@ -3962,7 +3962,7 @@
+
+ [[package]]
+ name = "nrf-softdevice-hle"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "serde_json",
+ ]
+@@ -4660,7 +4660,7 @@
+
+ [[package]]
+ name = "riscv-ci-fixture"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "panic-halt",
+  "riscv 0.10.1",
+@@ -5130,7 +5130,7 @@
+
+ [[package]]
+ name = "svd-ingestor"
+-version = "0.26.0"
++version = "0.26.1"
+ dependencies = [
+  "anyhow",
+  "assert_cmd",
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -6,6 +6,8 @@
+ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+ ## [Unreleased]
++
++## [0.26.1] - 2026-12-22
+
+ ### Added
+ - The in-core/ngspice device differential now covers coupled inductors (`K`), a PNP stage, a CMOS inverter (PMOS against NMOS) and a P-channel JFET follower. Measured with ngspice-42 as a fraction of full scale: transformer 5.9·10⁻⁴ %, PNP follower 8.0·10⁻⁵ %, CMOS inverter 2.6·10⁻³ %, PJF follower 6.1·10⁻⁵ %. The PJF case fails by 21 % of full scale under the old `VTO` convention below, so it is also the negative control for that fix.
+@@ -2025,3 +2027,6 @@
+ ### Infrastructure
+ - CI/CD pipelines via GitHub Actions.
+ - Dockerfile for portable testing.
++
++[Unreleased]: https://github.com/Centameta/labwired/compare/v0.26.1...HEAD
++[0.26.1]: https://github.com/Centameta/labwired/releases/tag/v0.26.1
+dry run: no files written (pass --apply to write)
+[exit 0]
+
+## 7. tag (dry run, agent_tracker)
+
+$ release.py --repo /workspace/agent_tracker tag --offline
+tag check: agent_tracker v0.1.0 -> HEAD 1b28992 (branch task/versioning-release-protocol)
+  info: no release tags yet; 0.1.0 is the prepared baseline
+  blocker: HEAD is on branch 'task/versioning-release-protocol', not 'main' (pass --allow-branch to override)
+  would run: git -C /workspace/agent_tracker tag -a v0.1.0 -m "Release v0.1.0"
+  dry run: NOT READY (1 blocker(s)); no tag created
+[exit 1]
+
+$ release.py --repo /workspace/agent_tracker tag --offline --allow-branch
+tag check: agent_tracker v0.1.0 -> HEAD 1b28992 (branch task/versioning-release-protocol)
+  info: no release tags yet; 0.1.0 is the prepared baseline
+  would run: git -C /workspace/agent_tracker tag -a v0.1.0 -m "Release v0.1.0"
+  dry run: ready to tag; no tag created (pass --apply to create it locally)
+[exit 0]
+
+## 8. post-run verification
+
+target file sha256 unchanged after all dry runs: yes
+git status of the four checkouts after all dry runs:
+  agent_tracker: clean
+  nixy-edge: clean
+  labwired: clean
+  centameta.com: clean
