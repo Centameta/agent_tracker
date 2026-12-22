@@ -9,6 +9,8 @@ and do not depend on the internal tracker at runtime.
   private T3 Code setup.
 - [Architecture and security design](docs/architecture/platform-and-security.md):
   design decisions and options for later phases.
+- [Master index](docs/INDEX.md): map of the Centameta repos, Hermes container,
+  Drive folders, role protocols, and operational workflows.
 - [Control-plane operator guide](agent-control-plane/README.txt): node
   registration, task coordination, and recovery.
 
