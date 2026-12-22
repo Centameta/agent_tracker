@@ -51,6 +51,10 @@ ARG NEXTEST_VERSION=0.9.154
 ARG SCCACHE_VERSION=0.21.0
 ARG BASH_LS_VERSION=5.8.1
 ARG YAML_LS_VERSION=2.0.0
+ARG WASM_BINDGEN_VERSION=0.2.130
+ARG AST_GREP_VERSION=0.51.3
+ARG OSV_SCANNER_VERSION=2.8.0
+ARG BETTERLEAKS_VERSION=1.10.1
 
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
@@ -65,10 +69,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         clang \
         curl \
         device-tree-compiler \
+        fd-find \
         gcc-arm-none-eabi \
         git \
         git-delta \
         git-lfs \
+        iproute2 \
         jq \
         libclang-dev \
         libnewlib-arm-none-eabi \
@@ -83,7 +89,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         sqlite3 \
         tree \
         xz-utils \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && ln -sf /usr/bin/fdfind /usr/local/bin/fd
+
+# Expose the base image's bundled uv binary on PATH.
+RUN set -eu; \
+    set -- /opt/hermes/tools/uv-*/uv; \
+    test "$#" -eq 1 && test -x "$1"; \
+    ln -sf "$1" /usr/local/bin/uv
 
 # Rust: both pinned toolchains with rustfmt/clippy and every target the two
 # repositories build for. rust-toolchain.toml in each repo picks its own
@@ -146,6 +159,19 @@ RUN set -eu; \
         | tar -xz --strip-components=2 -C /usr/local/bin "binaryen-version_${BINARYEN_VERSION}.a/bin/wasm-opt"; \
     chmod 0755 /usr/local/bin/wasm-opt
 
+# wasm-bindgen-cli pinned to nixy-edge/centaRadar/nautilus_trader Cargo.lock (0.2.130).
+# Note: labwired currently pins 0.2.121.
+RUN set -eu; \
+    case "${TARGETARCH}" in \
+        amd64) wbg_arch=x86_64 ;; \
+        arm64) wbg_arch=aarch64 ;; \
+        *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}/wasm-bindgen-${WASM_BINDGEN_VERSION}-${wbg_arch}-unknown-linux-musl.tar.gz" \
+        | tar -xz --strip-components=1 -C /usr/local/bin \
+            "wasm-bindgen-${WASM_BINDGEN_VERSION}-${wbg_arch}-unknown-linux-musl/wasm-bindgen"; \
+    chmod 0755 /usr/local/bin/wasm-bindgen
+
 # Python modules the repo CI scripts import. `python3` on PATH is the Hermes
 # venv interpreter; pip3 from the bundled toolchain installs into that venv
 # and resolves against its existing packages instead of shadowing them.
@@ -171,9 +197,24 @@ RUN set -eu; \
     curl -fsSL "https://github.com/mozilla/sccache/releases/download/v${SCCACHE_VERSION}/sccache-v${SCCACHE_VERSION}-${arch_musl}-unknown-linux-musl.tar.gz" \
         | tar -xz --strip-components=1 -C /usr/local/bin "sccache-v${SCCACHE_VERSION}-${arch_musl}-unknown-linux-musl/sccache" && chmod 0755 /usr/local/bin/sccache
 
+# Security scanners: osv-scanner (dependency vulns) and betterleaks (secret scans).
+RUN set -eu; \
+    case "${TARGETARCH}" in \
+        amd64) osv_arch=amd64; bl_arch=x64 ;; \
+        arm64) osv_arch=arm64; bl_arch=arm64 ;; \
+        *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_${osv_arch}" \
+        -o /usr/local/bin/osv-scanner && chmod 0755 /usr/local/bin/osv-scanner; \
+    curl -fsSL "https://github.com/betterleaks/betterleaks/releases/download/v${BETTERLEAKS_VERSION}/betterleaks_${BETTERLEAKS_VERSION}_linux_${bl_arch}.tar.gz" \
+        | tar -xz -C /usr/local/bin betterleaks && chmod 0755 /usr/local/bin/betterleaks
+
 # Language servers for shell/YAML editing (npm is present in the base image).
 RUN npm install -g --prefix /usr/local --no-audit --no-fund \
-        "bash-language-server@${BASH_LS_VERSION}" "yaml-language-server@${YAML_LS_VERSION}" \
+        "bash-language-server@${BASH_LS_VERSION}" \
+        "yaml-language-server@${YAML_LS_VERSION}" \
+        "@ast-grep/cli@${AST_GREP_VERSION}" \
+    && rm -f /usr/local/bin/sg \
     && npm cache clean --force
 
 # MkDocs toolchain for the labwired docs, in its own venv so it cannot
@@ -194,6 +235,13 @@ RUN git --version \
     && gh --version \
     && jq --version \
     && sqlite3 --version \
+    && fd --version \
+    && ip -V \
+    && uv --version \
+    && wasm-bindgen --version \
+    && ast-grep --version \
+    && osv-scanner --version \
+    && (betterleaks version || betterleaks --version) \
     && shfmt --version \
     && yq --version \
     && actionlint -version \
