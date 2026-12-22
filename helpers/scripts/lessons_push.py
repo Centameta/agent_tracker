@@ -1,23 +1,26 @@
 #!/usr/bin/env python3
-"""Push the local lessons log (and its README) to Drive `Hermes/reference/`.
+"""Push the local JSONL logs and their READMEs to Drive `Hermes/reference/`.
 
 The local files are the source of truth:
 
     /opt/data/hermes_one/reference/lessons.jsonl
     /opt/data/hermes_one/reference/lessons-README.md
+    /opt/data/hermes_one/reference/decisions.jsonl
+    /opt/data/hermes_one/reference/health.jsonl
+    /opt/data/hermes_one/reference/decisions-and-health-README.md
 
 Drive `Hermes/reference/` is a backup copy. This routine never downloads or
 overwrites the local file: when the Drive copy differs from local, local wins
 and the difference is printed in the run output.
 
 Run order:
-  1. Validate the whole local log with `lessons_validate` (refuse on any bad
-     line, before any Drive call).
-  2. Compare the local md5 with the Drive file's `md5Checksum` (`FIND_FILE`).
+  1. Validate the whole lessons, decisions, and health logs with their
+     validators (refuse on any bad line, before any Drive call).
+  2. Compare each local md5 with the Drive file's `md5Checksum` (`FIND_FILE`).
   3. If the Drive copy is missing or differs: snapshot the local version into
      the backup directory (newest `--keep`, default 20, timestamped), upload,
      read back the md5 and verify it matches local.
-  4. If both files already match: skip (no Drive writes, no backups).
+  4. If every file already matches: skip (no Drive writes, no backups).
 
 Exit codes: 0 ok or skipped (no change, lock held, quota circuit open),
 1 refused (invalid log line), 2 local file missing/unreadable,
@@ -39,6 +42,8 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+import decisions_validate as dv  # noqa: E402
+import health_validate as hv  # noqa: E402
 import lessons_validate as lv  # noqa: E402
 from drive_common import (  # noqa: E402
     ApiCounter,
@@ -51,10 +56,11 @@ from drive_common import (  # noqa: E402
     redact,
 )
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 ENV_PATH = lv.ENV_PATH
 ENV_README_PATH = "LESSONS_README_PATH"
+ENV_DECISIONS_README_PATH = "DECISIONS_README_PATH"
 ENV_FOLDER_ID = "LESSONS_DRIVE_FOLDER_ID"
 ENV_STATE = "LESSONS_PUSH_STATE"
 ENV_BACKUP_DIR = "LESSONS_PUSH_BACKUP_DIR"
@@ -63,6 +69,9 @@ ENV_LOCK = "LESSONS_PUSH_LOCK"
 ENV_KEEP = "LESSONS_PUSH_KEEP"
 
 DEFAULT_README_PATH = "/opt/data/hermes_one/reference/lessons-README.md"
+DEFAULT_DECISIONS_PATH = dv.DEFAULT_DECISIONS_PATH
+DEFAULT_HEALTH_PATH = hv.DEFAULT_HEALTH_PATH
+DEFAULT_DECISIONS_README_PATH = "/opt/data/hermes_one/reference/decisions-and-health-README.md"
 DEFAULT_FOLDER_ID = "1t045uEHxCgYpbMnK0wEKqQS4kZ38g9x0"  # Drive Hermes/reference/
 DEFAULT_STATE_PATH = "/opt/data/hermes_one/state/lessons_push_state.json"
 DEFAULT_BACKUP_DIR = "/opt/data/hermes_one/backups/lessons"
@@ -80,7 +89,11 @@ FIND_RETRY_DELAY = float(os.environ.get("LESSONS_PUSH_FIND_RETRY_DELAY", "1.0"))
 ASSETS = (
     ("log", "lessons.jsonl", "text/plain"),
     ("readme", "lessons-README.md", "text/markdown"),
+    ("decisions_log", "decisions.jsonl", "text/plain"),
+    ("health_log", "health.jsonl", "text/plain"),
+    ("decisions_readme", "decisions-and-health-README.md", "text/markdown"),
 )
+REQUIRED_ASSETS = ("log", "decisions_log", "health_log")
 
 
 def utc_now() -> dt.datetime:
@@ -266,11 +279,21 @@ def upload_text(
 # ---------------------------------------------------------------- sync
 
 
-def _asset_specs(lessons_path: Path, readme_path: Path) -> list[tuple[str, Path, str, str]]:
-    specs = []
-    for key, name, mime in ASSETS:
-        specs.append((key, lessons_path if key == "log" else readme_path, name, mime))
-    return specs
+def _asset_specs(
+    lessons_path: Path,
+    readme_path: Path,
+    decisions_path: Path,
+    health_path: Path,
+    decisions_readme_path: Path,
+) -> list[tuple[str, Path, str, str]]:
+    paths = {
+        "log": lessons_path,
+        "readme": readme_path,
+        "decisions_log": decisions_path,
+        "health_log": health_path,
+        "decisions_readme": decisions_readme_path,
+    }
+    return [(key, paths[key], name, mime) for key, name, mime in ASSETS]
 
 
 def load_state(path: Path) -> dict[str, Any]:
@@ -286,6 +309,9 @@ def run_sync(
     *,
     lessons_path: Path,
     readme_path: Path,
+    decisions_path: Path,
+    health_path: Path,
+    decisions_readme_path: Path,
     folder_id: str,
     backup_dir: Path,
     keep: int,
@@ -305,36 +331,45 @@ def run_sync(
         "assets": {},
     }
 
-    # 1. The local log must exist and be valid before any Drive call.
-    try:
-        log_text = lessons_path.read_text(encoding="utf-8")
-    except OSError as exc:
-        result["action"] = "error"
-        result["exit_code"] = 2
-        result["errors"].append(f"cannot read local lessons log {lessons_path}: {exc.strerror or exc}")
-        return result
-
-    count, errors = lv.validate_text(log_text)
-    result["lines"] = count
-    if errors:
+    # 1. Every local log must exist and be valid before any Drive call.
+    all_errors: list[str] = []
+    for name, path, validator in (
+        ("lessons.jsonl", lessons_path, lv),
+        ("decisions.jsonl", decisions_path, dv),
+        ("health.jsonl", health_path, hv),
+    ):
+        try:
+            log_text = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            result["action"] = "error"
+            result["exit_code"] = 2
+            result["errors"].append(f"cannot read local {name} at {path}: {exc.strerror or exc}")
+            return result
+        count, errors = validator.validate_text(log_text)
+        if name == "lessons.jsonl":
+            result["lines"] = count
+        all_errors.extend(f"{name} line {item['line']}: {item['error']}" for item in errors)
+    if all_errors:
         result["action"] = "refused"
         result["exit_code"] = 1
-        result["errors"] = [f"line {item['line']}: {item['error']}" for item in errors]
+        result["errors"] = all_errors
         return result
 
     # 2. Compare each local file with the Drive copy (metadata only, never download).
     folder_files = list_folder_files(counter, folder_id)
     pending: list[tuple[str, dict[str, Any]]] = []
     payloads: dict[str, tuple[str, Optional[dict[str, Any]]]] = {}
-    for key, path, name, mime in _asset_specs(lessons_path, readme_path):
+    for key, path, name, mime in _asset_specs(
+        lessons_path, readme_path, decisions_path, health_path, decisions_readme_path
+    ):
         if not path.is_file():
-            if key == "log":
+            if key in REQUIRED_ASSETS:
                 result["action"] = "error"
                 result["exit_code"] = 2
-                result["errors"].append(f"local lessons log missing: {path}")
+                result["errors"].append(f"local {name} missing: {path}")
                 return result
             result["assets"][key] = {"name": name, "path": str(path), "status": "missing_local"}
-            result["notes"].append(f"local README not found at {path}; skipping README backup")
+            result["notes"].append(f"local {name} not found at {path}; skipping its backup")
             continue
 
         text = path.read_text(encoding="utf-8")
@@ -471,8 +506,7 @@ def format_result(result: dict[str, Any]) -> str:
         ]
         return prefix + "skipped (no change) " + " ".join(parts)
     parts = []
-    for key in ("log", "readme"):
-        info = result.get("assets", {}).get(key)
+    for info in result.get("assets", {}).values():
         if not info:
             continue
         if info.get("status") == "pushed":
@@ -496,8 +530,7 @@ def _log(log_path: Path, result: dict[str, Any]) -> None:
         f"dry_run={str(bool(result.get('dry_run'))).lower()}",
         f"lines={result.get('lines', 0)}",
     ]
-    for key in ("log", "readme"):
-        info = assets.get(key)
+    for key, info in assets.items():
         if info:
             fields.append(f"{key}_status={info.get('status')}")
             if info.get("local_md5"):
