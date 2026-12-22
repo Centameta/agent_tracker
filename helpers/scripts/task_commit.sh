@@ -3,6 +3,9 @@
 #
 # Keeps each task's changes on its own branch and gives one deterministic
 # commit command, preventing cross-task contamination on a shared checkout.
+# start refuses a dirty worktree when creating a branch and bases new
+# branches on origin/main (or main) unless --base is given. Accepts a .git
+# file so it works in git worktrees as well as normal checkouts.
 #
 # Usage:
 #   task_commit.sh start <repo> <task-id> <slug> [--base REF]
@@ -12,7 +15,7 @@
 set -euo pipefail
 
 usage() {
-    sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 cmd="${1:-}"
@@ -38,7 +41,7 @@ start)
             ;;
         esac
     done
-    [[ -d "$repo/.git" ]] || {
+    [[ -e "$repo/.git" ]] || {
         echo "error: not a git repository: $repo" >&2; exit 2
     }
     safe_id="$(printf '%s' "$task_id" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9._-' '-')"
@@ -48,12 +51,23 @@ start)
         git -C "$repo" switch "$branch"
         echo "resumed branch: $branch"
     else
-        if [[ -n "$base" ]]; then
-            git -C "$repo" switch -c "$branch" "$base"
-        else
-            git -C "$repo" switch -c "$branch"
+        dirty_paths="$(git -C "$repo" status --porcelain)"
+        if [[ -n "$dirty_paths" ]]; then
+            echo "error: refusing to create $branch from a dirty worktree; commit or stash these paths first:" >&2
+            printf '%s\n' "$dirty_paths" | sed 's/^/  /' >&2
+            exit 2
         fi
-        echo "created branch: $branch"
+        if [[ -z "$base" ]]; then
+            if git -C "$repo" rev-parse --verify --quiet refs/remotes/origin/main >/dev/null; then
+                base="origin/main"
+            elif git -C "$repo" rev-parse --verify --quiet refs/heads/main >/dev/null; then
+                base="main"
+            else
+                base="HEAD"
+            fi
+        fi
+        git -C "$repo" switch -c "$branch" --no-track "$base"
+        echo "created branch: $branch (base: $base @ $(git -C "$repo" rev-parse --short "$base"))"
     fi
     dirty="$(git -C "$repo" status --porcelain | grep -c . || true)"
     echo "head: $(git -C "$repo" rev-parse --short HEAD)  dirty_paths: $dirty"
@@ -61,7 +75,7 @@ start)
 checkpoint)
     repo="${1:?repo required}"
     message="${2:?message required}"
-    [[ -d "$repo/.git" ]] || {
+    [[ -e "$repo/.git" ]] || {
         echo "error: not a git repository: $repo" >&2; exit 2
     }
     if [[ -z "$(git -C "$repo" status --porcelain)" ]]; then
@@ -74,7 +88,7 @@ checkpoint)
     ;;
 status)
     repo="${1:?repo required}"
-    [[ -d "$repo/.git" ]] || {
+    [[ -e "$repo/.git" ]] || {
         echo "error: not a git repository: $repo" >&2; exit 2
     }
     echo "branch: $(git -C "$repo" rev-parse --abbrev-ref HEAD)"
@@ -87,7 +101,7 @@ status)
     ;;
 push)
     repo="${1:?repo required}"
-    [[ -d "$repo/.git" ]] || {
+    [[ -e "$repo/.git" ]] || {
         echo "error: not a git repository: $repo" >&2; exit 2
     }
     branch="$(git -C "$repo" rev-parse --abbrev-ref HEAD)"
