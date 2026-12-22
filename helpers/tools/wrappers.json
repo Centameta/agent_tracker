@@ -180,6 +180,20 @@
       ],
       "env_vars": [],
       "used_by": []
+    },
+    {
+      "name": "provider_429_report",
+      "kind": "script",
+      "path": "helpers/scripts/provider_429_report.py",
+      "runtime": "python3",
+      "purpose": "Report HTTP 429 rate-limit events per UTC hour and provider from errors.log, deduplicated across the streaming/api/retry log lines of one failed attempt.",
+      "invocation": "python3 helpers/scripts/provider_429_report.py [--log PATH] [--include-rotated] [--json] [--version]",
+      "read_only_remote": true,
+      "writes": [],
+      "env_vars": [
+        "PROVIDER_429_LOG"
+      ],
+      "used_by": []
     }
   ]
 }
