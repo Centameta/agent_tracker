@@ -374,7 +374,7 @@ repositories.
   decision (bump level or "no release") and an `[Unreleased]` changelog entry.
 - A change that spans repos MUST state the release order and the upstream
   version/SHA pins in its card body and PR description.
-- Keep `docs/INDEX.md` (when present) and `README.md` links current; this
+- Keep `docs/INDEX.md` and `README.md` links current; this
   protocol is referenced from both entry points.
 
 ---
@@ -394,10 +394,6 @@ Known drift reported by `release.py audit` at adoption (warnings, not errors):
 - `nixy-edge/Cargo.lock` has no entry for workspace member `circuit-lab`;
   `labwired/Cargo.lock` has no entry for `gen-peripherals-manifest`.
 - `nixy-edge` checkout may sit on a task branch rather than `main`.
-- `docs/INDEX.md` is not on `main` at adoption (the master-index branch is still
-  pending review). `README.md` carries the protocol link on `main`; the
-  `docs/INDEX.md` entries (§2.1, §2.6, §6.2, §8) are added by a follow-up card
-  once the index lands.
 
 ---
 
