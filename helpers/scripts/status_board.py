@@ -4,13 +4,20 @@
 Renders one Markdown block that the Kanban inbox / board-triage routines return as
 their final response:
 
-    [🟦 CRON]  [🟦 GDrive]  [🟦 BOARD]  [🟦 GIT]  ·  2026-12-21 20:05 UTC
-    ▸ 🟥 GDrive  QUOTA · 1000/1000 · reset 00:00Z (~50m) · r#1
+    [🟦 CRON]  [🟦 GDrive]  [🟦 BOARD]  [🟨 GIT]  ·  2026-12-22 00:11 UTC
+    🟨 GIT  TREE · agent_tracker (7) · r#1
+      ?? helpers/config/schedules.md.bak.2026-12-21
+      ?? helpers/scripts/drive_common.py.bak.2026-12-21
+      ...
 
 * Layer 0 (always): the fixed 4-slot row, colours = worst state per slot
   (RED > YELLOW > GREEN > BLUE), UTC timestamp.
-* Layer 1: one short ``▸`` line per lit/changed item. Nothing when all four are 🟦.
-* Layer 2: optional collapsed ``<details>`` block (``--details``).
+* Layer 1: one short line per lit/changed item (no ``▸`` marker). Nothing when
+  all four slots are 🟦.
+* Layer 2: inline indented lines (two spaces) under each 🟥/🟨 item — the actual
+  files, card ids, error codes/URLs. Cap 10 lines; overflow is written to
+  /opt/data/state/status_board_detail_<slot>_<subtype>.txt and summarised as
+  ``... +N more (full list: <path>)``. No ``<details>`` markup, no clicking.
 
 Zero network calls: reads local SQLite/JSON/git only (no Drive, no GitHub API).
 State: /opt/data/state/status_board_state.json  (snapshot + error fingerprints)
@@ -18,7 +25,7 @@ State: /opt/data/state/status_board_state.json  (snapshot + error fingerprints)
 
 Subcommands / flags
   status_board.py                      render, update state, print Markdown
-  status_board.py --details            also print the collapsed Layer-2 block
+  status_board.py --details            deprecated no-op (Layer 2 is always inline)
   status_board.py --json               machine-readable snapshot instead
   status_board.py --now ISO            freeze *now* (tests)
   status_board.py --state P --events P override state/ledger paths (tests)
@@ -47,6 +54,7 @@ KANBAN_DB = Path(os.environ.get("STATUS_BOARD_KANBAN_DB", "/opt/data/kanban.db")
 EXECUTIONS_DB = Path(os.environ.get("STATUS_BOARD_EXECUTIONS_DB", "/opt/data/cron/executions.db"))
 JOBS_JSON = Path(os.environ.get("STATUS_BOARD_JOBS_JSON", "/opt/data/cron/jobs.json"))
 STATE_DIR = Path(os.environ.get("STATUS_BOARD_STATE_DIR", "/opt/data/state"))
+LEDGER_DB = Path(os.environ.get("STATUS_BOARD_LEDGER_DB", str(STATE_DIR / "connector_ledger.db")))
 WORKSPACE = Path(os.environ.get("STATUS_BOARD_WORKSPACE", "/workspace"))
 
 SLOTS = ("CRON", "GDrive", "BOARD", "GIT")
@@ -176,7 +184,7 @@ def _pid_alive(pid: int) -> bool:
 
 def gather_cron(now: datetime, state_dir: Optional[Path] = None) -> dict[str, Any]:
     """Scheduler liveness: failed fires in 24h, missed ticks, stale locks."""
-    out: dict[str, Any] = {"failed_24h": {}, "missed": [], "stale_locks": []}
+    out: dict[str, Any] = {"failed_24h": {}, "fail_info": {}, "job_names": {}, "missed": [], "stale_locks": []}
     sdir = Path(state_dir or STATE_DIR)
     # --- failed / missed fires + per-job cadence from executions.db
     try:
@@ -194,11 +202,25 @@ def gather_cron(now: datetime, state_dir: Optional[Path] = None) -> dict[str, An
                     break
             if streak:
                 out["failed_24h"][job_id] = streak
+                row = con.execute(
+                    "select claimed_at, coalesce(error,'') from executions where job_id=? "
+                    "and status in ('failed','missed') order by claimed_at desc limit 1",
+                    (job_id,)).fetchone()
+                err = ""
+                if row and row[1]:
+                    err_lines = [ln.strip() for ln in str(row[1]).splitlines() if ln.strip()]
+                    err = err_lines[0][:160] if err_lines else ""
+                last_dt = _parse_dt(row[0]) if row and row[0] else None
+                out["fail_info"][job_id] = {
+                    "last_ts": _iso(last_dt) if last_dt else None,
+                    "error": err,
+                }
         # cadence check on enabled jobs
         try:
             jobs = json.loads(JOBS_JSON.read_text(encoding="utf-8")).get("jobs", [])
         except Exception:
             jobs = []
+        out["job_names"] = {str(j.get("id")): str(j.get("name") or "") for j in jobs if isinstance(j, dict)}
         enabled = {j["id"]: j for j in jobs if j.get("enabled", True) and not j.get("paused_at")}
         for job_id in enabled:
             rows = [r[0] for r in con.execute(
@@ -248,6 +270,7 @@ def gather_cron(now: datetime, state_dir: Optional[Path] = None) -> dict[str, An
 def gather_board(now: datetime, prev_ts: Optional[datetime]) -> dict[str, Any]:
     """Kanban board counts, aging and count deltas since the previous snapshot."""
     out: dict[str, Any] = {"counts": {}, "blocked": 0, "ready": 0, "oldest_ready_age_s": None,
+                           "ready_oldest": [], "blocked_list": [],
                            "delta": {"created": 0, "closed": 0, "promoted": 0, "scheduled": 0}}
     try:
         import sqlite3
@@ -259,6 +282,15 @@ def gather_board(now: datetime, prev_ts: Optional[datetime]) -> dict[str, Any]:
         row = con.execute("select min(created_at) from tasks where status='ready'").fetchone()
         if row and row[0]:
             out["oldest_ready_age_s"] = max(0, int(now.timestamp() - int(row[0])))
+        out["ready_oldest"] = [
+            {"id": str(r[0]), "title": str(r[1] or ""),
+             "age_s": max(0, int(now.timestamp() - int(r[2])))}
+            for r in con.execute("select id, title, created_at from tasks where status='ready' "
+                                 "order by created_at asc limit 10")]
+        out["blocked_list"] = [
+            {"id": str(r[0]), "title": str(r[1] or ""), "block_kind": str(r[2] or "")}
+            for r in con.execute("select id, title, block_kind from tasks where status='blocked' "
+                                 "order by created_at asc limit 10")]
         if prev_ts is not None:
             since = int(prev_ts.timestamp())
             kinds = {"created": "created", "closed": "completed",
@@ -279,14 +311,16 @@ def gather_git(now: datetime) -> dict[str, Any]:
     for name in REPOS:
         path = WORKSPACE / name
         info: dict[str, Any] = {"name": name, "present": path.is_dir(), "branch": None,
-                                "head": None, "dirty": 0, "ahead": 0, "behind": 0}
+                                "head": None, "dirty": 0, "ahead": 0, "behind": 0,
+                                "entries": [], "ahead_log": [], "behind_log": []}
         if not info["present"]:
             out["repos"].append(info)
             continue
         try:
             st = subprocess.run(["git", "-C", str(path), "status", "--porcelain"],
                                 capture_output=True, text=True, timeout=10)
-            info["dirty"] = len([ln for ln in st.stdout.splitlines() if ln.strip()])
+            info["entries"] = [ln.rstrip() for ln in st.stdout.splitlines() if ln.strip()]
+            info["dirty"] = len(info["entries"])
             br = subprocess.run(["git", "-C", str(path), "rev-parse", "--abbrev-ref", "HEAD"],
                                 capture_output=True, text=True, timeout=10)
             info["branch"] = (br.stdout.strip() or None)
@@ -300,6 +334,16 @@ def gather_git(now: datetime) -> dict[str, Any]:
                 parts = (cnt.stdout.strip().split() or [])[:2]
                 if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
                     info["ahead"], info["behind"] = int(parts[0]), int(parts[1])
+                if info["behind"]:
+                    lg = subprocess.run(
+                        ["git", "-C", str(path), "log", "--oneline", "-n", "10", "HEAD..origin/main"],
+                        capture_output=True, text=True, timeout=10)
+                    info["behind_log"] = [ln.strip() for ln in lg.stdout.splitlines() if ln.strip()]
+                if info["ahead"]:
+                    lg = subprocess.run(
+                        ["git", "-C", str(path), "log", "--oneline", "-n", "10", "origin/main..HEAD"],
+                        capture_output=True, text=True, timeout=10)
+                    info["ahead_log"] = [ln.strip() for ln in lg.stdout.splitlines() if ln.strip()]
         except Exception:
             pass
         out["repos"].append(info)
@@ -310,9 +354,9 @@ def gather_git(now: datetime) -> dict[str, Any]:
 
 
 def _item(color: str, slot: str, subtype: str, value: str, fp: Optional[str] = None,
-          detail: str = "") -> dict[str, Any]:
+          detail: str = "", lines: Optional[list[str]] = None) -> dict[str, Any]:
     return {"color": color, "slot": slot, "subtype": subtype, "value": value,
-            "fp": fp, "detail": detail}
+            "fp": fp, "detail": detail, "lines": list(lines or [])}
 
 
 def evaluate(now: datetime, quota: dict[str, Any], cron: dict[str, Any],
@@ -330,7 +374,8 @@ def evaluate(now: datetime, quota: dict[str, Any], cron: dict[str, Any],
         if mins is not None:
             value += f" · reset 00:00Z (~{mins // 60}h{mins % 60:02d}m)" if mins >= 60 else f" · reset 00:00Z (~{mins}m)"
         items.append(_item("red", "GDrive", "QUOTA", value, fp="GDrive:QUOTA:DAILY_LIMIT_REACHED",
-                           detail="google drive daily quota exhausted; billing: https://portal.nousresearch.com/billing"))
+                           detail="google drive daily quota exhausted; billing: https://portal.nousresearch.com/billing",
+                           lines=["code=DAILY_LIMIT_REACHED · billing https://portal.nousresearch.com/billing"]))
     else:
         subs = {"DAILY_LIMIT_REACHED": ("QUOTA", "red"), "CONNECTION_REQUIRED": ("OAUTH", "red"),
                 "PROVIDER_ERROR": ("EDIT", "red")}
@@ -341,31 +386,44 @@ def evaluate(now: datetime, quota: dict[str, Any], cron: dict[str, Any],
                 continue
             seen_errs.add(code)
             items.append(_item(col, "GDrive", sub, f"{code} ×{n}" if n > 1 else code,
-                               fp=f"GDrive:{sub}:{code}", detail=f"googledrive error {code} ×{n} today"))
+                               fp=f"GDrive:{sub}:{code}", detail=f"googledrive error {code} ×{n} today",
+                               lines=[f"code={code} ×{n} · ledger {LEDGER_DB}"]))
         limit = quota.get("daily_limit") or 1000
         calls = quota.get("calls_today") or 0
         if not seen_errs and calls >= (quota.get("soft_stop_threshold") or 850):
             items.append(_item("yellow", "GDrive", "QUOTA", f"{calls}/{limit} · soft-stop",
-                               fp="GDrive:QUOTA:SOFT_STOP", detail="low-priority Drive sync shed"))
+                               fp="GDrive:QUOTA:SOFT_STOP", detail="low-priority Drive sync shed",
+                               lines=[f"used {calls}/{limit} · ledger {LEDGER_DB}"]))
         elif not seen_errs and calls >= (quota.get("warn_threshold") or 700):
             items.append(_item("yellow", "GDrive", "QUOTA", f"{calls}/{limit} · warn",
-                               fp="GDrive:QUOTA:WARN", detail="Drive quota above 70%"))
+                               fp="GDrive:QUOTA:WARN", detail="Drive quota above 70%",
+                               lines=[f"used {calls}/{limit} · ledger {LEDGER_DB}"]))
 
     # ---- CRON
     for job_id, n in sorted((cron.get("failed_24h") or {}).items()):
+        info = (cron.get("fail_info") or {}).get(job_id) or {}
+        name = (cron.get("job_names") or {}).get(job_id) or ""
+        fail_lines = [f"job={name or job_id} · last={info.get('last_ts') or '?'} · {n} consecutive"]
+        fail_lines.append(f"last error: {info.get('error') or '(none recorded)'}")
         items.append(_item("red", "CRON", "FAIL", f"{job_id} ×{n}", fp=f"CRON:FAIL:{job_id}",
-                           detail=f"failed cron fires in last 24h for {job_id}"))
+                           detail=f"failed cron fires in last 24h for {job_id}", lines=fail_lines))
     for lock in cron.get("stale_locks") or []:
+        lock_name = str(lock).split(" ")[0]
         items.append(_item("red", "CRON", "LOCK", lock, fp=f"CRON:LOCK:{lock}",
-                           detail="stale run lock"))
+                           detail="stale run lock",
+                           lines=[f"path={STATE_DIR / lock_name} · {lock}"]))
     for m in cron.get("missed") or []:
         items.append(_item("yellow", "CRON", "MISSED", f"{m['job_id']} · last {m['last']}",
-                           fp=f"CRON:MISSED:{m['job_id']}", detail=f"expected every {m['interval_s']}s"))
+                           fp=f"CRON:MISSED:{m['job_id']}", detail=f"expected every {m['interval_s']}s",
+                           lines=[f"last={m['last']} · expected every {m['interval_s']}s"]))
 
     # ---- BOARD
     if board.get("blocked"):
+        blk_lines = [f"{b['id']} · {(b.get('title') or '')[:70]}" for b in (board.get("blocked_list") or [])]
+        blk_lines.append("fix: hermes kanban show <id> / unblock <id>")
         items.append(_item("yellow", "BOARD", "BLOCK", f"{board['blocked']} blocked", fp="BOARD:BLOCK",
-                           detail="blocked cards need a decision: hermes kanban list --status blocked"))
+                           detail="blocked cards need a decision: hermes kanban list --status blocked",
+                           lines=blk_lines))
     age_s = board.get("oldest_ready_age_s")
     bucket = 0
     if age_s:
@@ -376,9 +434,12 @@ def evaluate(now: datetime, quota: dict[str, Any], cron: dict[str, Any],
         prev_bucket = int(state.get("oldest_ready_bucket") or 0)
         if bucket != prev_bucket or first_tick_today:
             hours = (age_s or 0) / 3600.0
+            age_lines = [f"{r['id']} {r['age_s'] / 3600.0:.1f}h · {(r.get('title') or '')[:70]}"
+                         for r in (board.get("ready_oldest") or [])[:5]]
+            age_lines.append("fix: hermes kanban assign <id> default")
             items.append(_item("yellow", "BOARD", "AGE",
                                f"{board.get('ready', 0)} idle · {bucket}h+ (~{hours:.1f}h)",
-                               fp=None, detail="unassigned/idle ready backlog age"))
+                               fp=None, detail="unassigned/idle ready backlog age", lines=age_lines))
     delta = board.get("delta") or {}
     parts = []
     if delta.get("created"):
@@ -399,17 +460,27 @@ def evaluate(now: datetime, quota: dict[str, Any], cron: dict[str, Any],
     dirty = [r for r in git.get("repos", []) if r.get("present") and r.get("dirty")]
     if dirty:
         value = " · ".join(f"{r['name']} ({r['dirty']})" for r in dirty)
+        multi = len(dirty) > 1
+        tree_lines: list[str] = []
+        for r in dirty:
+            prefix = f"{r['name']} " if multi else ""
+            tree_lines += [f"{prefix}{e}" for e in (r.get("entries") or [])]
         items.append(_item("yellow", "GIT", "TREE", value, fp="GIT:TREE",
-                           detail="dirty working tree: " + ", ".join(r["name"] for r in dirty)))
+                           detail="dirty working tree: " + ", ".join(r["name"] for r in dirty),
+                           lines=tree_lines))
     for r in git.get("repos", []):
         if not r.get("present") or r.get("branch") != "main":
             continue
         if r.get("behind"):
+            sync_lines = [f"{ln}" for ln in (r.get("behind_log") or [])]
             items.append(_item("yellow", "GIT", "SYNC", f"{r['name']} behind {r['behind']}",
-                               fp=f"GIT:SYNC:{r['name']}", detail=f"{r['name']} main is behind origin/main"))
+                               fp=f"GIT:SYNC:{r['name']}", detail=f"{r['name']} main is behind origin/main",
+                               lines=sync_lines))
         elif r.get("ahead"):
+            sync_lines = [f"{ln}" for ln in (r.get("ahead_log") or [])]
             items.append(_item("yellow", "GIT", "SYNC", f"{r['name']} ahead {r['ahead']}",
-                               fp=f"GIT:SYNC:{r['name']}", detail=f"{r['name']} main has unpushed commits"))
+                               fp=f"GIT:SYNC:{r['name']}", detail=f"{r['name']} main has unpushed commits",
+                               lines=sync_lines))
 
     # ---- dedup / recovery
     errors = dict(state.get("errors") or {})
@@ -472,27 +543,45 @@ def evaluate(now: datetime, quota: dict[str, Any], cron: dict[str, Any],
 # --------------------------------------------------------------------------- render
 
 
+MAX_INLINE = 10
+
+
+def _detail_path(detail_dir: Optional[Path], it: dict[str, Any]) -> Optional[Path]:
+    if detail_dir is None:
+        return None
+    return Path(detail_dir) / f"status_board_detail_{it['slot'].lower()}_{it['subtype'].lower()}.txt"
+
+
 def render(now: datetime, slots: dict[str, str], items: list[dict[str, Any]],
-           details: Optional[list[str]] = None) -> str:
+           detail_dir: Optional[Path] = None) -> str:
+    """Render the board: Layer 0 row + one line per lit item + inline Layer 2 lines.
+
+    No ``▸`` marker and no ``<details>`` markup: inline detail lines are indented
+    two spaces under each 🟥/🟨 item (cap MAX_INLINE, overflow written to a file).
+    A quiet tick (all slots 🟦) is the Layer-0 row only.
+    """
     row = "  ".join(f"[{COLORS[slots[s]]} {s}]" for s in SLOTS)
     lines = [f"{row}  ·  {now.strftime('%Y-%m-%d %H:%M')} UTC"]
     for it in items:
         suffix = f" · {it['rid']}" if it.get("rid") else ""
-        lines.append(f"▸ {COLORS[it['color']]} {it['slot']}  {it['subtype']} · {it['value']}{suffix}")
-    if details:
-        lines += ["", "<details><summary>details</summary>", ""] + details + ["", "</details>"]
+        lines.append(f"{COLORS[it['color']]} {it['slot']}  {it['subtype']} · {it['value']}{suffix}")
+        extra = it.get("lines") or []
+        if it["color"] not in ("red", "yellow") or not extra:
+            continue
+        for ln in extra[:MAX_INLINE]:
+            lines.append(f"  {ln}")
+        if len(extra) > MAX_INLINE:
+            rest = len(extra) - MAX_INLINE
+            path = _detail_path(detail_dir, it)
+            note = f"full list: {path}" if path is not None else "full list omitted"
+            if path is not None:
+                try:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text("\n".join(extra) + "\n", encoding="utf-8")
+                except OSError:
+                    note = "full list write failed"
+            lines.append(f"  ... +{rest} more ({note})")
     return "\n".join(lines) + "\n"
-
-
-def detail_lines(now: datetime, ev: dict[str, Any]) -> list[str]:
-    out = []
-    counts = ev.get("counts") or {}
-    if counts:
-        out.append("board: " + " · ".join(f"{k}={v}" for k, v in sorted(counts.items())))
-    for it in ev["items"]:
-        if it.get("detail"):
-            out.append(f"{it['slot']} {it['subtype']}: {it['detail']}")
-    return out
 
 
 # --------------------------------------------------------------------------- fixtures
@@ -502,33 +591,52 @@ def _fixture(name: str, now: datetime) -> tuple[dict[str, Any], dict[str, Any], 
     """Synthetic inputs + prior state for local smoke tests (no disk reads)."""
     base_quota = {"calls_today": 0, "daily_limit": 1000, "circuit_open": False, "open_until_utc": None,
                   "warn_threshold": 700, "soft_stop_threshold": 850, "errors_today": []}
-    base_cron = {"failed_24h": {}, "missed": [], "stale_locks": []}
+    base_cron = {"failed_24h": {}, "fail_info": {}, "job_names": {}, "missed": [], "stale_locks": []}
     clean_git = {"repos": [{"name": n, "present": True, "branch": "main", "head": "abc1234",
-                            "dirty": 0, "ahead": 0, "behind": 0} for n in REPOS]}
+                            "dirty": 0, "ahead": 0, "behind": 0, "entries": [],
+                            "ahead_log": [], "behind_log": []} for n in REPOS]}
     if name == "quiet":
         board = {"counts": {"done": 65, "ready": 0, "scheduled": 1}, "blocked": 0, "ready": 0,
-                 "oldest_ready_age_s": None, "delta": {"created": 0, "closed": 0, "promoted": 0, "scheduled": 0}}
+                 "oldest_ready_age_s": None, "ready_oldest": [], "blocked_list": [],
+                 "delta": {"created": 0, "closed": 0, "promoted": 0, "scheduled": 0}}
         return base_quota, base_cron, board, clean_git, _fresh_state()
     if name == "quota":
         quota = dict(base_quota, calls_today=1000, circuit_open=True,
                      open_until_utc="2026-12-22T00:02:00Z", errors_today=[("DAILY_LIMIT_REACHED", 1)])
         board = {"counts": {"done": 65, "ready": 0}, "blocked": 0, "ready": 0,
-                 "oldest_ready_age_s": None, "delta": {"created": 0, "closed": 0, "promoted": 0, "scheduled": 0}}
+                 "oldest_ready_age_s": None, "ready_oldest": [], "blocked_list": [],
+                 "delta": {"created": 0, "closed": 0, "promoted": 0, "scheduled": 0}}
         return quota, base_cron, board, clean_git, _fresh_state()
     # mixed ingest/triage
     quota = dict(base_quota, calls_today=41, errors_today=[("CONNECTION_REQUIRED", 1), ("PROVIDER_ERROR", 2)])
     board = {"counts": {"done": 41, "ready": 17, "running": 1, "todo": 4, "scheduled": 1}, "blocked": 2, "ready": 17,
-             "oldest_ready_age_s": 52 * 3600, "delta": {"created": 3, "closed": 5, "promoted": 0, "scheduled": 0}}
+             "oldest_ready_age_s": 52 * 3600,
+             "ready_oldest": [
+                 {"id": "t_468f7984", "title": "Add provider 429 throttle, backoff, and hourly 429 report",
+                  "age_s": 52 * 3600},
+                 {"id": "t_a5cbb657", "title": "Apply engineering standards and propose workflow refinements",
+                  "age_s": 51 * 3600}],
+             "blocked_list": [
+                 {"id": "t_b0000001", "title": "Blocked example one", "block_kind": "gave_up"},
+                 {"id": "t_b0000002", "title": "Blocked example two", "block_kind": "needs_input"}],
+             "delta": {"created": 3, "closed": 5, "promoted": 0, "scheduled": 0}}
     state = _fresh_state()
     state["counts"] = {"ready": 20, "done": 36}
     git = {"repos": [{"name": "agent_tracker", "present": True, "branch": "main", "head": "8dbfb45",
-                      "dirty": 3, "ahead": 0, "behind": 0},
+                      "dirty": 3, "ahead": 0, "behind": 0,
+                      "entries": ["?? helpers/scripts/a.bak", " M helpers/scripts/status_board.py",
+                                  "?? helpers/scripts/b.bak"],
+                      "ahead_log": [], "behind_log": []},
                      {"name": "nixy-edge", "present": True, "branch": "main", "head": "bdcdf0b0",
-                      "dirty": 0, "ahead": 0, "behind": 0},
+                      "dirty": 0, "ahead": 0, "behind": 0, "entries": [],
+                      "ahead_log": [], "behind_log": []},
                      {"name": "centameta.com", "present": True, "branch": "main", "head": "0c47934",
-                      "dirty": 0, "ahead": 0, "behind": 2},
+                      "dirty": 0, "ahead": 0, "behind": 2, "entries": [],
+                      "ahead_log": [],
+                      "behind_log": ["1111111 feat: newer site commit", "2222222 fix: older site commit"]},
                      {"name": "labwired", "present": True, "branch": "main", "head": "4b5288d04",
-                      "dirty": 0, "ahead": 0, "behind": 0}]}
+                      "dirty": 0, "ahead": 0, "behind": 0, "entries": [],
+                      "ahead_log": [], "behind_log": []}]}
     return quota, base_cron, board, git, state
 
 
@@ -542,7 +650,8 @@ def build(now: datetime, quota: dict[str, Any], cron: dict[str, Any], board: dic
 
 def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Render the 4-slot cron status board (local only).")
-    ap.add_argument("--details", action="store_true", help="append the collapsed Layer-2 <details> block")
+    ap.add_argument("--details", action="store_true",
+                    help="deprecated no-op: Layer 2 detail lines are always inline")
     ap.add_argument("--json", action="store_true", help="print JSON snapshot instead of Markdown")
     ap.add_argument("--now", default=None, help="freeze now (ISO timestamp, tests)")
     ap.add_argument("--state", default=str(STATE_PATH))
@@ -569,7 +678,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         git = gather_git(now)
 
     ev = build(now, quota, cron, board, git, prev)
-    md = render(now, ev["slot_colors"], ev["items"], detail_lines(now, ev) if args.details else None)
+    detail_dir = None if args.no_state else Path(args.state).parent
+    md = render(now, ev["slot_colors"], ev["items"], detail_dir=detail_dir)
 
     if args.json:
         print(json.dumps({"ts": _iso(now), "slots": ev["slot_colors"],
