@@ -85,7 +85,8 @@ and the triage cadence (`*/2`) leaves 115 minutes between ticks.
         `username`, `password_hash`, `secret`).
   - [ ] `approvals.cron_mode` matches the intended policy (live value:
         `approve`, set 2026-12-20 09:00 UTC so triage ticks can merge
-        verified-green PRs; set `deny` with `hermes config set
+        locally verified PRs — passing local checks on `HEAD`; GitHub CI is
+        not a merge gate; set `deny` with `hermes config set
         approvals.cron_mode deny` for the stricter default).
   - [ ] Non-container jobs (`daily_market`, `Agent Logs`, `gemini-prompt.md`)
         and other hosts sharing the Nous Portal quota are checked separately.
