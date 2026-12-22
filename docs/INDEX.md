@@ -82,7 +82,7 @@ Key directories:
 | `helpers/templates/` | `task-inbox.md`, `task-report.md`, `daily-summary.md`, `preflight-check.md`, `rejected-note.md` (mirrored in Drive `Hermes/templates/`). |
 | `agent-control-plane/` | Git-backed multi-node coordination scaffold: `AGENTS.txt` boot protocol, `README.txt` operator guide, `scripts/` (`validate_repo.py`, `node_probe.py`, `index_state.py`, `sync_and_claim.sh`), `nodes/*.spec.yaml`, `projects/`, `guidelines/`, `skills/`, `notes/`, append-only `state/*.jsonl` and `logs/*.jsonl`. |
 | `docker/agent-dev/` | `Dockerfile`, `README.md`, `verify-tools.sh` — the Centameta agent image and tool verification. |
-| `docs/` | `INDEX.md` (this file), `runbooks/ubuntu-pilot.md`, `architecture/platform-and-security.md`. |
+| `docs/` | `INDEX.md` (this file), `RELEASE_PROTOCOL.md` (versioning + release workflow), `release-dryrun.txt` (read-only `release.py` dry-run evidence), `runbooks/ubuntu-pilot.md`, `architecture/platform-and-security.md`. |
 | `ROADMAP.md` | Track A (coding agents) and Track B (customer agent services) milestones with pass criteria. |
 | `.github/workflows/` | `validate.yml` (control-plane validator on push), `reconcile.yml` (node-claim reconciliation on `nodes/**`). |
 | `.pre-commit-config.yaml` | Offline local hooks: shellcheck, shfmt, actionlint, py_compile, JSON validity, whitespace/EOF, cargo-fmt. |
@@ -118,6 +118,7 @@ bash docker/agent-dev/verify-tools.sh                      # all 22 documented t
 | `status_board.py` | `/opt/hermes/.venv/bin/python` | Deterministic 4-slot status board (`CRON`/`GDrive`/`BOARD`/`GIT`), local-only. |
 | `board_query.py` | `python3` | Read-only SQLite query helper for `kanban.db`, `state.db`, cron DBs. |
 | `task_commit.sh` | `bash` | `start` / `checkpoint` / `status` / `push` task-branch helper; `push` refuses `main`/`master`. |
+| `release.py` | `python3` | Version/release helper per `docs/RELEASE_PROTOCOL.md`: dry-run-by-default `detect`/`check`/`bump`/`changelog`/`tag`/`order`/`audit`; `--apply` writes the version source + `Cargo.lock` + `CHANGELOG.md` or creates the local annotated `vX.Y.Z` tag; never commits, pushes, or publishes. |
 | `ci_local.sh` | `bash` | Local CI parity runner for nixy-edge (`--list`, `--only`, `--skip-bench`, `--keep-going`, `--repo`). |
 | `agent_usage_report.py` | `python3` | Token/usage summary from `state.db`. |
 | `rotate_logs.py` | `python3` | Size-based rotation (2 MB × 5 gzip) of helper logs. |
@@ -264,6 +265,12 @@ python3 -m http.server 8000 --bind 127.0.0.1          # manual preview
   separate submodule (`third_party/iolinki`).
 - **GitHub org**: all four repos live under `Centameta/`; `gh` is logged in
   as `ilhangrn`; PR review/merge follows the standing rules in §6.2.
+- **Release order** (`docs/RELEASE_PROTOCOL.md`): `agent_tracker` (stage 0,
+  independent tooling — no runtime dependency on the product repos) →
+  `labwired` → `nixy-edge` (pins the `labwired` subtree at
+  `third_party/labwired`) → `centameta.com`. `release.py order` prints the
+  same sequence; tag a repo only after its upstream dependency is tagged and
+  the dependent repo has advanced its pin.
 
 ---
 
@@ -698,6 +705,9 @@ Injected every session from `/opt/data/memories/`:
   HEAD` — allowed only on task branches, never on `main`/shared branches.
 - A push may print `unable to write credential store: Device or resource busy`
   and still succeed — verify with `git ls-remote origin main` before retrying.
+- **Release tags are annotated `vX.Y.Z` created on `main` via
+  `helpers/scripts/release.py tag --apply` after the release PR merges — never
+  from a task branch** (see `docs/RELEASE_PROTOCOL.md`).
 
 ### 6.3 Task execution & handoff protocol
 
@@ -917,6 +927,7 @@ restart (do not restart automatically).
 | Product repos | `nixy-edge/README.md` + `docs/development.md` + `docs/architecture.md`; `labwired/README.md` + `CONTRIBUTING.md`; `centameta.com/README.md` + `DEPLOY.md` + `agent.txt` + `docs/PLAYGROUND_ARCHITECTURE.md` |
 | Engineering standards | Drive `Hermes/reference/engineering-standards.md` (mirror: `/opt/data/hermes_one/drive/reference/`) |
 | Container image | `docker/agent-dev/README.md`, `docker/agent-dev/Dockerfile`, `docker/agent-dev/verify-tools.sh` |
+| Release protocol | `docs/RELEASE_PROTOCOL.md`, `helpers/scripts/release.py`, `helpers/scripts/tests/test_release.py` |
 
 ---
 
