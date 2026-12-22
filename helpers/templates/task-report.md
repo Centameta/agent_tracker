@@ -8,12 +8,21 @@
 ## Changed
 - `<path/to/file>` — <1-line summary>
 
+## Verify (before → after)
+- **Before:** `<starting branch/HEAD, git status, and baseline check results>`
+- **After:** `<the same checks re-run after the change, with results>`
+
 ## Verified
 - **Command:** `<e.g., cargo test>`
 - **Result:** `<X passed, Y failed, Z skipped>`
 
 ## Not Tested
 - <what was skipped and why, or `none`>
+
+## Self-review
+- **Checked:** <full diff reviewed against the acceptance criteria, Out of Scope, and `reference/engineering-standards.md`>
+- **Found:** <problems found, or `none`>
+- **Fixed:** <what was fixed and re-reviewed, or `none`>
 
 ## Risks / Hotspots / Remaining
 - <Uncommitted changes, shared hotspots like `apps/fleet-server/src/main.rs`, or follow-ups>
