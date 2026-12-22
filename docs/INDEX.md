@@ -597,22 +597,25 @@ Per UTC date folder `Hermes/kanban-reports/<YYYY-MM-DD>/`:
   access, `/workspace/nixy-edge` git state.
 - Root-level audit files (e.g. `system_audit_2026-12-21.md`).
 
-### 4.4 `reference/` contents (mirror listing, 15 files)
+### 4.4 `reference/` contents
 
-`Agent platform architecture and security design.md`,
+Live Drive listing at generation (4 files): `engineering-standards.md`,
+`centaRadar AGENTS.md`, `centaRadar MASTER_PLAN.md`, `centaRadar blueprint.md`.
+
+The local mirror (`/opt/data/hermes_one/drive/reference/`, 15 files) is a
+pull-through cache and never deletes files that left Drive, so it also holds
+stale copies from earlier: `Agent platform architecture and security design.md`,
 `Agent sandbox and shared memory plan.md`,
 `Centameta monorepo and project suggestions.md`,
-`Hybrid NixOS Fleet Architecture.md`,
-`Mixed-signal simulator design prompt.md`,
-`agent-best-practices.md`, `agent-tools.md`,
-`decisions-and-health-README.md`, `decisions.jsonl`,
-`engineering-standards.md`, `free-llm-api-providers.md`, `health.jsonl`,
-`lessons-README.md`, `lessons.jsonl`, `roadmap.md`
-(+ `centaRadar AGENTS.md`, `centaRadar MASTER_PLAN.md`,
-`centaRadar blueprint.md`, `brave_trade_report.html` tracked in Drive state).
+`Hybrid NixOS Fleet Architecture.md`, `Mixed-signal simulator design prompt.md`,
+`agent-best-practices.md`, `agent-tools.md`, `decisions-and-health-README.md`,
+`decisions.jsonl`, `free-llm-api-providers.md`, `health.jsonl`,
+`lessons-README.md`, `lessons.jsonl`, `roadmap.md`,
+`brave_trade_report.html`. Treat the Drive connector as authoritative.
 
 `engineering-standards.md` is the mandatory coding/verification standard
-referenced by task-inbox cards.
+referenced by task-inbox cards. This master index is published to this folder
+as `MASTER-INDEX.md`.
 
 ### 4.5 `reports/` schema (`report_delta.py`)
 
