@@ -138,3 +138,10 @@ def test_path_resolution_prefers_argument_then_env(monkeypatch):
     assert str(validator.resolve_path("/tmp/from-arg.jsonl")) == "/tmp/from-arg.jsonl"
     monkeypatch.delenv("LESSONS_PATH")
     assert str(validator.resolve_path()) == validator.DEFAULT_LESSONS_PATH
+
+
+def test_default_path_is_the_local_source_of_truth(monkeypatch):
+    monkeypatch.delenv("LESSONS_PATH", raising=False)
+    assert validator.DEFAULT_LESSONS_PATH == "/opt/data/hermes_one/reference/lessons.jsonl"
+    assert str(validator.resolve_path()) == "/opt/data/hermes_one/reference/lessons.jsonl"
+    assert "hermes_one/drive" not in validator.DEFAULT_LESSONS_PATH

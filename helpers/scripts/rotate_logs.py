@@ -44,6 +44,7 @@ DEFAULT_LOG_NAMES = (
     "drive_inbox.log",
     "inbox_precheck.log",
     "quota_guard.log",
+    "lessons_push.log",
 )
 
 

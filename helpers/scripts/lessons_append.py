@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Append one validated lesson line to the lessons log (`reference/lessons.jsonl`).
+"""Append one validated lesson line to the local lessons log.
 
-Named arguments build the record, `lessons_validate.validate_record` checks it
-(required fields, allowed `category` / `status` / `source`, `YYYY-MM-DD` date,
-no key-shaped secrets), and the line is appended only when both the new record
-and the existing file are valid. On any failure the script exits 2 and writes
-nothing. Existing lines are never rewritten or reordered.
+The local file is the source of truth:
+`/opt/data/hermes_one/reference/lessons.jsonl` (override with `--path` or
+`$LESSONS_PATH`); Drive `Hermes/reference/` is a backup pushed by
+`lessons_push.py`. Named arguments build the record,
+`lessons_validate.validate_record` checks it (required fields, allowed
+`category` / `status` / `source`, `YYYY-MM-DD` date, no key-shaped secrets),
+and the line is appended only when both the new record and the existing file
+are valid. On any failure the script exits 2 and writes nothing. Existing
+lines are never rewritten or reordered.
 """
 from __future__ import annotations
 

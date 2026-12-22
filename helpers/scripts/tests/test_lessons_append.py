@@ -160,3 +160,14 @@ def test_appended_file_passes_the_validator(tmp_path):
     count, errors = validator.validate_file(path)
     assert count == 1
     assert errors == []
+
+
+def test_default_path_is_local_and_env_override_is_used(tmp_path, monkeypatch, capsys):
+    import lessons_validate as validator
+
+    monkeypatch.setenv("LESSONS_PATH", str(tmp_path / "from-env.jsonl"))
+    assert append.main(ARGS) == 0
+    assert (tmp_path / "from-env.jsonl").is_file()
+    assert "from-env.jsonl" in capsys.readouterr().out
+    monkeypatch.delenv("LESSONS_PATH")
+    assert str(validator.resolve_path()) == "/opt/data/hermes_one/reference/lessons.jsonl"
