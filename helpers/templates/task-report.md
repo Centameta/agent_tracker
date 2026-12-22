@@ -4,7 +4,7 @@
 - **PR:** `<link | none>`
 - **Repo:** `/workspace/nixy-edge`
 - **Date:** `<YYYY-MM-DD>`
-- **Lesson logged:** `<date task_id — one-line lesson from reference/lessons.jsonl | none — reason>`
+- **Lesson logged:** `<date task_id — one-line lesson from /opt/data/hermes_one/reference/lessons.jsonl | none — reason>`
 
 ## Changed
 - `<path/to/file>` — <1-line summary>

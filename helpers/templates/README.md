@@ -15,7 +15,9 @@ pre-flight check, and Kanban reporting. Copied verbatim from the Google Drive
 The templates use `/workspace/nixy-edge` as the example repo path; substitute
 the target repository when applying them. Do not modify the copies in Drive
 from an ingestion run. Every task worker reads `reference/engineering-standards.md`,
-`reference/agent-best-practices.md`, and `reference/lessons.jsonl` (Drive
-`Hermes/reference/`, local mirror `/opt/data/hermes_one/drive/reference/`)
-before starting, and appends at least one lesson line with
-`helpers/scripts/lessons_append.py` before closing.
+`reference/agent-best-practices.md`, and the local lessons log
+`/opt/data/hermes_one/reference/lessons.jsonl` (source of truth; Drive
+`Hermes/reference/` is a scheduled backup pushed by
+`helpers/scripts/lessons_push.py`) before starting, appends at least one
+lesson line with `helpers/scripts/lessons_append.py`, and pushes the backup
+with `helpers/scripts/lessons_push.py` before closing.

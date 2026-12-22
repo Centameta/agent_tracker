@@ -26,13 +26,24 @@ def test_task_inbox_prompts_verify_act_reverify_and_self_review() -> None:
 
 def test_task_inbox_wires_the_lessons_log_in_and_out() -> None:
     inbox = _read("task-inbox.md")
-    assert "reference/lessons.jsonl" in inbox
+    assert "/opt/data/hermes_one/reference/lessons.jsonl" in inbox
+    assert "source of truth" in inbox
     assert "Lessons in:" in inbox
     assert "Lesson out:" in inbox
     assert "lessons_append.py" in inbox
     assert "lessons_validate.py" in inbox
+    assert "lessons_push.py" in inbox
+    assert "/opt/data/hermes_one/drive/" not in inbox
 
 
 def test_task_report_has_lesson_logged_line() -> None:
     report = _read("task-report.md")
     assert "- **Lesson logged:**" in report
+    assert "/opt/data/hermes_one/reference/lessons.jsonl" in report
+
+
+def test_templates_readme_points_at_the_local_lessons_log() -> None:
+    readme = _read("README.md")
+    assert "/opt/data/hermes_one/reference/lessons.jsonl" in readme
+    assert "lessons_push.py" in readme
+    assert "/opt/data/hermes_one/drive/reference/" not in readme

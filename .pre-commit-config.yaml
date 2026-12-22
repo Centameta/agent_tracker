@@ -42,9 +42,9 @@ repos:
         files: ^helpers/.*\.json$
 
       - id: lessons-validate
-        name: lessons log validity (reference/lessons.jsonl)
+        name: lessons log validity (/opt/data/hermes_one/reference/lessons.jsonl)
         entry: >-
-          bash -c 'p="${LESSONS_PATH:-/opt/data/hermes_one/drive/reference/lessons.jsonl}"; if [ -f "$p" ]; then python3 helpers/scripts/lessons_validate.py --path "$p"; else echo "lessons-validate: skipped (no lessons log at $p)"; fi'
+          bash -c 'p="${LESSONS_PATH:-/opt/data/hermes_one/reference/lessons.jsonl}"; if [ -f "$p" ]; then python3 helpers/scripts/lessons_validate.py --path "$p"; else echo "lessons-validate: skipped (no lessons log at $p)"; fi'
         language: system
         pass_filenames: false
         always_run: true

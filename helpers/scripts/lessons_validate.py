@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Validate every line of the lessons log (`reference/lessons.jsonl`).
+"""Validate every line of the local lessons log (`/opt/data/hermes_one/reference/lessons.jsonl`).
 
+The local file is the source of truth (`$LESSONS_PATH` or `--path` override);
+Drive `Hermes/reference/` is a backup pushed by `lessons_push.py`.
 The log is JSON Lines: one lesson object per line. A single broken line breaks
 every reader, so this helper checks every line for valid JSON, the required
-fields from `reference/lessons-README.md`, allowed `category` / `status` /
+fields from `lessons-README.md`, allowed `category` / `status` /
 `source` values, a `YYYY-MM-DD` date, no blank lines, and no key-shaped
 secrets. Exits 0 when the whole file is valid, 1 when any line is bad, and 2
 when the file is missing or unreadable.
@@ -25,7 +27,7 @@ from typing import Any
 VERSION = "1.0.0"
 
 ENV_PATH = "LESSONS_PATH"
-DEFAULT_LESSONS_PATH = "/opt/data/hermes_one/drive/reference/lessons.jsonl"
+DEFAULT_LESSONS_PATH = "/opt/data/hermes_one/reference/lessons.jsonl"
 
 REQUIRED_FIELDS = (
     "date",
