@@ -1,0 +1,24 @@
+# Changelog
+
+All notable changes to agent_tracker are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-22
+
+### Added
+
+- Versioned baseline for the platform repository: `VERSION` and this changelog.
+- [`docs/RELEASE_PROTOCOL.md`](docs/RELEASE_PROTOCOL.md): SemVer rules, branch
+  and tag naming, Keep a Changelog format, and the cross-repo dependency release
+  order for `agent_tracker`, `nixy-edge`, `labwired`, and `centameta.com`.
+- [`helpers/scripts/release.py`](helpers/scripts/release.py): dry-run-by-default
+  version bump, changelog promotion, tag check, release-order, and workspace
+  audit helper, with an offline pytest suite in
+  `helpers/scripts/tests/test_release.py`.
+
+[Unreleased]: https://github.com/Centameta/agent_tracker/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Centameta/agent_tracker/releases/tag/v0.1.0

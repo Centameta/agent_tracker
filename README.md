@@ -11,6 +11,9 @@ and do not depend on the internal tracker at runtime.
   design decisions and options for later phases.
 - [Master index](docs/INDEX.md): map of the Centameta repos, Hermes container,
   Drive folders, role protocols, and operational workflows.
+- [Release protocol](docs/RELEASE_PROTOCOL.md): version sources, SemVer and
+  changelog rules, tag naming, and the cross-repo release order for
+  `agent_tracker`, `nixy-edge`, `labwired`, and `centameta.com`.
 - [Control-plane operator guide](agent-control-plane/README.txt): node
   registration, task coordination, and recovery.
 

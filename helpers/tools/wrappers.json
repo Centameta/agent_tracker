@@ -163,6 +163,23 @@
       "used_by": [
         "cron:35318e83e806"
       ]
+    },
+    {
+      "name": "release",
+      "kind": "script",
+      "path": "helpers/scripts/release.py",
+      "runtime": "python3",
+      "purpose": "Version + release protocol helper (docs/RELEASE_PROTOCOL.md): detect/check/bump/changelog/tag/order/audit for the four Centameta repos. Dry-run by default; --apply writes the version source, Cargo.lock and CHANGELOG.md or creates the local annotated vX.Y.Z tag. Never commits, pushes, or publishes.",
+      "invocation": "python3 helpers/scripts/release.py [--repo PATH] detect|check|bump|changelog|tag|order|audit",
+      "read_only_remote": true,
+      "writes": [
+        "<repo>/VERSION (version-file repos, --apply)",
+        "<repo>/Cargo.toml + <repo>/Cargo.lock (cargo repos, --apply)",
+        "<repo>/CHANGELOG.md (--apply)",
+        "local git tag vX.Y.Z (tag --apply)"
+      ],
+      "env_vars": [],
+      "used_by": []
     }
   ]
 }
