@@ -4,7 +4,7 @@
 - **Branch/Base:** `main` (base branch; the worker names the branch `task/<task_id>-<short-slug>`)
 - **Hotspots:** `<comma-separated files or none>`
 - **Depends On:** `<task_id or none>`
-- **Standards:** `reference/engineering-standards.md`, `reference/agent-best-practices.md`, `/opt/data/hermes_one/reference/lessons.jsonl`
+- **Standards:** `reference/engineering-standards.md`, `reference/agent-best-practices.md`, `/opt/data/hermes_one/reference/lessons.jsonl`, `/opt/data/hermes_one/reference/decisions.jsonl`, `/opt/data/hermes_one/reference/health.jsonl`
 
 ## Description
 <1-3 sentences on what needs to change and why.>
@@ -20,7 +20,10 @@
 - **Re-verify:** re-run the same checks and record both results under `Verify (before → after)` in the report.
 - **Self-review:** review the full diff against the acceptance criteria, Out of Scope, and `reference/engineering-standards.md`; write the result under `Self-review` in the report before closing.
 - **Lessons in:** read the local `/opt/data/hermes_one/reference/lessons.jsonl` (source of truth; Drive `Hermes/reference/` is a scheduled backup) before starting and apply every line with status `new` or `adopted`.
-- **Lesson out:** before closing, append at least one evidence-backed line to `/opt/data/hermes_one/reference/lessons.jsonl` with `helpers/scripts/lessons_append.py`, run `helpers/scripts/lessons_validate.py` until it exits 0, run `helpers/scripts/lessons_push.py` so the Drive backup is current, and record the line under `Lesson logged` in the report.
+- **Decisions in:** read the local `/opt/data/hermes_one/reference/decisions.jsonl` (source of truth; Drive `Hermes/reference/` is a scheduled backup) before starting; do not reverse an `active` decision without appending a new superseding line with `helpers/scripts/decisions_append.py`.
+- **Decision out:** when this task makes a real choice (library, tool, branch strategy, file layout, provider order, or a choice against a documented rule), append one line to `/opt/data/hermes_one/reference/decisions.jsonl` with `helpers/scripts/decisions_append.py`, run `helpers/scripts/decisions_validate.py` until it exits 0, and record it under `Decision logged` in the report.
+- **Health log:** `/opt/data/hermes_one/reference/health.jsonl` holds one measured line per week; compute it with `helpers/scripts/health_weekly.py` from `kanban-reports/` and never guess a value (unmeasurable values are `null` with the reason in `notes`). Run it manually for the current week and record the output under `Health log` in the report.
+- **Lesson out:** before closing, append at least one evidence-backed line to `/opt/data/hermes_one/reference/lessons.jsonl` with `helpers/scripts/lessons_append.py`, run `helpers/scripts/lessons_validate.py` until it exits 0, run `helpers/scripts/lessons_push.py` so the Drive backups of the lessons, decisions, and health logs are current, and record the line under `Lesson logged` in the report.
 
 ## Out of Scope / Constraints
 - <e.g., Do not change public API, no new dependencies>

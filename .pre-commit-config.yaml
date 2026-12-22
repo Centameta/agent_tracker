@@ -49,6 +49,22 @@ repos:
         pass_filenames: false
         always_run: true
 
+      - id: decisions-validate
+        name: decisions log validity (/opt/data/hermes_one/reference/decisions.jsonl)
+        entry: >-
+          bash -c 'p="${DECISIONS_PATH:-/opt/data/hermes_one/reference/decisions.jsonl}"; if [ -f "$p" ]; then python3 helpers/scripts/decisions_validate.py --path "$p"; else echo "decisions-validate: skipped (no decisions log at $p)"; fi'
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      - id: health-validate
+        name: health log validity (/opt/data/hermes_one/reference/health.jsonl)
+        entry: >-
+          bash -c 'p="${HEALTH_PATH:-/opt/data/hermes_one/reference/health.jsonl}"; if [ -f "$p" ]; then python3 helpers/scripts/health_validate.py --path "$p"; else echo "health-validate: skipped (no health log at $p)"; fi'
+        language: system
+        pass_filenames: false
+        always_run: true
+
       - id: trailing-whitespace
         name: trailing whitespace
         entry: >-

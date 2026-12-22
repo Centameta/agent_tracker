@@ -11,7 +11,7 @@ Hermes cron jobs for profile `default` on this node, regenerated from live
 |---|---|---|---|---|---|---|---|---|---|---|
 | `327779e2fa11` | Daily pre-flight check | `0 1 * * *` | daily 01:00 | 17:00 (prev day) / 18:00 | No-agent script | `script: publish_preflight.py` | `local` | ≤4 (`FIND_FILE` probe + folder lookup + `CREATE_FILE_FROM_TEXT` + readback `FIND_FILE`) | `/opt/data/state/preflight-publish.lock` (`RunLock`, non-blocking, 25 min stale steal) | non-zero exit recorded in `executions.db`; quota pre-check exits `SKIPPED_*` without connector calls; log `hermes_one/logs/preflight_publish.log` |
 | `173533a81db1` | Drive pull (Hermes mirror) | `15 */2 * * *` | every 2 h at :15 | 17:15 (prev day) / 18:15 … | No-agent script | `script: pull_drive.py` | `local` | 1 (`LIST_CHANGES` idle tick); ~16-call folder refresh once per UTC day; +1 per new/changed file | `/opt/data/state/pull-drive.lock` (`RunLock`, non-blocking, 30 min stale steal) | exit 3 on connector error → `last_failure` + `cron_incidents`; 429/`DAILY_LIMIT_REACHED` → `SKIPPED_QUOTA`, no retry storm; log `hermes_one/logs/pull_drive.log` |
-| `f46459e995a7` | Lessons log Drive backup | `30 * * * *` | hourly at :30 | :30 every hour | **No-agent script** | `script: lessons_push.py` | `local` | 1 folder `FIND_FILE` listing when unchanged (skip); +1 `EDIT_FILE`/`CREATE_FILE_FROM_TEXT` + 1 readback `FIND_FILE` per changed file; retries an empty listing | `/opt/data/state/lessons-push.lock` (`RunLock`, non-blocking, 25 min stale steal) | exit 1 refused (invalid log, no Drive call), 2 local log missing, 3 Drive error, 75 rate limited; quota pre-check exits 0 with `SKIPPED_*`; log `hermes_one/logs/lessons_push.log`; backups `hermes_one/backups/lessons/` (newest 20 per file) |
+| `f46459e995a7` | Lessons log Drive backup | `30 * * * *` | hourly at :30 | :30 every hour | **No-agent script** | `script: lessons_push.py` (covers `lessons.jsonl`, `decisions.jsonl`, `health.jsonl` + both READMEs) | `local` | 1 folder `FIND_FILE` listing when unchanged (skip); +1 `EDIT_FILE`/`CREATE_FILE_FROM_TEXT` + 1 readback `FIND_FILE` per changed file; retries an empty listing | `/opt/data/state/lessons-push.lock` (`RunLock`, non-blocking, 25 min stale steal) | exit 1 refused (invalid lessons/decisions/health log, no Drive call), 2 local log missing, 3 Drive error, 75 rate limited; quota pre-check exits 0 with `SKIPPED_*`; log `hermes_one/logs/lessons_push.log`; backups `hermes_one/backups/lessons/` (newest 20 per file) |
 | `8d548e868aab` | Kanban inbox ingestion | `20,50 * * * *` | every 30 min at :20 and :50 | :20/:50 every hour | Agent + pre-run script | `script: inbox_precheck.py` (wake gate) + skill `drive-kanban-inbox` | `inbox` | 1 (`FIND_FILE` listing) when empty — agent skipped; 3–4 per pending `.md` file when it wakes | `/opt/data/state/inbox-precheck.lock` (pre-run `RunLock`) + per-run `inbox_state.py` lock `/opt/data/state/drive-inbox-state.json` | pre-run non-zero exit → tick recorded failed, agent not spawned; `[CRON_FAILURE]` first line on agent errors; 3-strike quarantine to `rejected/`; log `hermes_one/logs/inbox_precheck.log` + `drive_inbox.log` |
 | `35318e83e806` | Kanban board triage | `5 */2 * * *` | every 2 h at :05 | 22:05 (prev day) / 23:05 … | Agent | skills `kanban-board-triage`, `hermes-kanban-task-management`, `github` | `inbox` | 0 (no Drive prompt; `gh`/git only) | Hermes per-job run guard (non-blocking: a second tick logs `Job '…' already running — skipping`) + fire claim in `jobs.json` | provider errors recorded in `cron/usage_audit.jsonl` + `executions.db`; `cron_incidents` on repeated failures |
 | `bf06eea8ca08` | News for daystart | `0 8 * * 1-5` | weekdays 08:00 | 00:00 / 01:00 | Agent | none (prompt; web search watchlist) | `push,bot-chat:default` | 0 | Hermes per-job run guard | failure delivered to `deliver` target; `failure_streak`/`cron_incidents` |
@@ -67,14 +67,19 @@ between ticks.
   rotates `/opt/data/hermes_one/logs/{pull_drive,preflight_publish,drive_inbox,inbox_precheck,quota_guard,lessons_push}.log`.
   Each log writer self-rotates through `drive_common.append_run_log`, and
   `publish_preflight.py` runs a full sweep at 01:00 UTC (no extra cron job).
-- **Lessons log:** `/opt/data/hermes_one/reference/lessons.jsonl` and
-  `/opt/data/hermes_one/reference/lessons-README.md` are the local source of
-  truth (outside the `pull_drive.py` mirror). Cron `f46459e995a7`
+- **Logs (lessons, decisions, health):** `/opt/data/hermes_one/reference/lessons.jsonl`,
+  `/opt/data/hermes_one/reference/lessons-README.md`,
+  `/opt/data/hermes_one/reference/decisions.jsonl`,
+  `/opt/data/hermes_one/reference/health.jsonl`, and
+  `/opt/data/hermes_one/reference/decisions-and-health-README.md` are the local
+  source of truth (outside the `pull_drive.py` mirror). Cron `f46459e995a7`
   (`lessons_push.py`) pushes them to Drive `Hermes/reference/` hourly and the
-  task-close workflow runs the same script after appending a lesson; it
-  validates first, pushes only changed md5s, keeps the newest 20 timestamped
-  backups in `hermes_one/backups/lessons/`, and never pulls Drive over local
-  (local wins; the difference is printed as a `NOTE:`).
+  task-close workflow runs the same script after appending a lesson or decision;
+  it validates all three logs first, pushes only changed md5s, keeps the newest
+  20 timestamped backups in `hermes_one/backups/lessons/`, and never pulls Drive
+  over local (local wins; the difference is printed as a `NOTE:`). The weekly
+  health line (`health_weekly.py`) is run manually until the human reviews the
+  numbers once; no cron job is scheduled for it yet.
 - **Local report ownership:** cron `ea0aeb679760` owns
   `/opt/data/hermes_one/reports/daily/` (`daily_system_<YYYY-MM-DD>.md` +
   `reports/snapshots/<YYYY-MM-DD>.json`); cron `e314bc598be1` owns

@@ -5,6 +5,8 @@
 - **Repo:** `/workspace/nixy-edge`
 - **Date:** `<YYYY-MM-DD>`
 - **Lesson logged:** `<date task_id — one-line lesson from /opt/data/hermes_one/reference/lessons.jsonl | none — reason>`
+- **Decision logged:** `<date task_id — one-line decision from /opt/data/hermes_one/reference/decisions.jsonl | none — reason>`
+- **Health log:** `<week line from /opt/data/hermes_one/reference/health.jsonl, with command output in Verified | none — reason>`
 
 ## Changed
 - `<path/to/file>` — <1-line summary>
