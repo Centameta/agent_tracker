@@ -13,9 +13,11 @@ Wake reasons (any one is enough):
   review        a task is in status 'review'
   events        new task_events rows since the last check
   stale_running a running task whose heartbeat is older than STALE_HEARTBEAT_S
-  pr_green      an open, non-draft PR with green checks and no review decision
   pr_change     an open PR's signature (number, head sha, draft, review,
-                mergeable, checks) differs from the stored baseline
+                mergeable, checks) differs from the stored baseline — covers a
+                new PR, a new commit, and checks turning green or red. GitHub
+                checks never wake on their own (no pr_green reason): a red check
+                is still a pr_change wake, a green one only wakes with the PR.
   deep          daily deep check due (>= DEEP_INTERVAL_S since the last deep run)
 
 State: /opt/data/state/triage-precheck.json
@@ -238,19 +240,9 @@ def evaluate(
     for repo, items in prs.items():
         old = prev_prs.get(repo) or []
         if items != old:
+            # any signature change — new PR, new commit, draft/review/mergeable,
+            # or checks turning green/red — wakes once; a steady PR never does.
             reasons.append(f"pr_change:{repo}")
-        prev_by_num = {p.get("number"): p for p in old if isinstance(p, dict)}
-        for pr in items:
-            green_unreviewed = (pr["checks"] == "green" and not pr["draft"]
-                                and pr["review"] not in ("APPROVED", "CHANGES_REQUESTED"))
-            prev = prev_by_num.get(pr["number"])
-            # wake once per new green head, not every tick while it waits
-            was_green_unreviewed = bool(
-                prev and prev.get("head") == pr["head"] and prev.get("checks") == "green"
-                and not prev.get("draft")
-                and prev.get("review") not in ("APPROVED", "CHANGES_REQUESTED"))
-            if green_unreviewed and not was_green_unreviewed:
-                reasons.append(f"pr_green:{repo}#{pr['number']}")
         merged_prs[repo] = items
 
     last_deep = state.get("last_deep_ts")
@@ -411,14 +403,24 @@ def self_test() -> int:
         con.execute("update tasks set status='done' where id='t_review'")
         con.commit()
 
-        # 7. green + unreviewed PR -> wake; unchanged PR -> silent
+        # 7. new PR -> pr_change wake; steady green+unreviewed PR -> silent (no pr_green reason)
         prs[REPOS[0]] = [{"number": 12, "head": "aaa111", "draft": False, "review": "",
                           "mergeable": "MERGEABLE", "checks": "green", "updated": "t"}]
         r = tick(now + 3600)
-        expect("green unreviewed PR wakes",
-               r["wake"] and any(x.startswith("pr_green:") for x in r["reasons"]), str(r["reasons"]))
+        expect("new PR wakes via pr_change",
+               r["wake"] and any(x.startswith("pr_change:") for x in r["reasons"]), str(r["reasons"]))
+        expect("no pr_green reason", not any(x.startswith("pr_green:") for x in r["reasons"]), str(r["reasons"]))
         r = tick(now + 4200)
-        expect("unchanged PR does not wake", not r["wake"], str(r["reasons"]))
+        expect("steady green unreviewed PR does not wake", not r["wake"], str(r["reasons"]))
+
+        # 7b. checks turn red -> wakes once via pr_change; steady red -> silent
+        prs[REPOS[0]][0]["checks"] = "fail"
+        r = tick(now + 4500)
+        expect("checks turning red wakes",
+               r["wake"] and any(x.startswith("pr_change:") for x in r["reasons"]), str(r["reasons"]))
+        r = tick(now + 4650)
+        expect("steady red PR does not re-wake", not r["wake"], str(r["reasons"]))
+        prs[REPOS[0]][0]["checks"] = "green"
 
         # 8. PR head sha changes -> pr_change wake
         prs[REPOS[0]][0]["head"] = "bbb222"

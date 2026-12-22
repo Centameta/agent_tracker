@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -21,6 +22,8 @@ import inbox_precheck  # noqa: E402
 PENDING = inbox_precheck.PENDING_ID
 INGESTED = inbox_precheck.INGESTED_ID
 REJECTED = inbox_precheck.REJECTED_ID
+
+TODAY = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
 VALID_MD = (
     "# Title here\n\n"
@@ -116,7 +119,7 @@ def test_empty_tick_one_call_silent(isolated, capsys):
 
 def test_gate_non_empty_wakes(isolated, capsys):
     fake, _ = isolated
-    fake.pending_files = [make_file("f1", "2026-12-21-task.md")]
+    fake.pending_files = [make_file("f1", f"{TODAY}-task.md")]
     rc = inbox_precheck.main([])
     assert rc == 0
     assert len(fake.calls) == 1  # only the listing call, no download/meta probe
@@ -126,7 +129,7 @@ def test_gate_non_empty_wakes(isolated, capsys):
 
 def test_valid_file_ingested_with_one_download(isolated, capsys):
     fake, created = isolated
-    fake.pending_files = [make_file("f1", "2026-12-21-task.md")]
+    fake.pending_files = [make_file("f1", f"{TODAY}-task.md")]
     fake.download_text = VALID_MD
     rc = inbox_precheck.main(["--ingest"])
     assert rc == 0
@@ -136,7 +139,7 @@ def test_valid_file_ingested_with_one_download(isolated, capsys):
         fake.calls,
         "UPDATE_FILE_PUT",
         fileId="f1",
-        name="2026-12-21-task.md",
+        name=f"{TODAY}-task.md",
         add_parents=INGESTED,
         remove_parents=PENDING,
     )
