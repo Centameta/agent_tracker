@@ -16,6 +16,8 @@ image.
 | `gh`, `jq`, `git-lfs`, `tree`, `less`, `shellcheck`, `sqlite3`, `git-delta` | pinned / distro | GitHub workflow and script work, read-only DB queries, readable diffs |
 | `shfmt`, `yq`, `actionlint`, `cargo-nextest`, `sccache` | 3.15.0, 4.55.1, 1.7.12, 0.9.154, 0.21.0 | shell/YAML/workflow linting, faster Rust tests and cached builds |
 | `pre-commit` | 4.7.0 | git hooks across active repos |
+| `ctx7` (Context7 CLI) | 0.13.6 | current library docs without an MCP server (`ctx7 search` / `ctx7 docs`) |
+| `nix` (nix-portable) | v012 (Nix 2.20.6) | `nix develop` / flake checks for `nixy-edge` without root; store downloads into `$HOME/.nix-portable` on first use |
 | `bash-language-server`, `yaml-language-server` | 5.8.1, 2.0.0 | LSPs for shell/YAML editing |
 | `clang`, `libclang-dev`, `pkg-config`, `libssl-dev`, `build-essential` | distro | `-sys` crates and `bindgen` |
 | `ngspice`, `libngspice0`, `gcc-arm-none-eabi`, `libnewlib-arm-none-eabi`, `device-tree-compiler` | distro | labwired CI test dependencies |
@@ -27,9 +29,9 @@ image.
 
 Not included: the Espressif `esp` rustup channel (only needed for the Xtensa
 firmware crates in `labwired`; install `espup` inside the container if a task
-touches them) and `nix` (`nixy-edge` CI runs its checks through `nix develop`,
-but every check is plain `cargo`/`trunk` and runs directly with the toolchains
-above).
+touches them). `nix` is included as nix-portable (proot runtime, no root or
+`/nix` needed); its store downloads into `$HOME/.nix-portable` on first `nix`
+use. `ci_local.sh` still runs the `nixy-edge` checks without nix when needed.
 
 ## Build
 

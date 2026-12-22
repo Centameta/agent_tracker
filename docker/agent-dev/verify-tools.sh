@@ -45,6 +45,8 @@ check actionlint actionlint -version
 check cargo-nextest cargo-nextest --version
 check sccache sccache --version
 check pre-commit pre-commit --version
+check ctx7 ctx7 --version
+check nix nix --version
 check bash-language-server bash-language-server --version
 check yaml-language-server yaml-language-server --version
 check delta delta --version
@@ -63,4 +65,4 @@ if ((${#missing[@]} > 0)); then
     exit 1
 fi
 
-printf '\nAll %d tools verified.\n' 22
+printf '\nAll %d tools verified.\n' 24

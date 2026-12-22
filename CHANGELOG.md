@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Lessons-log workflow: `helpers/scripts/lessons_append.py` appends one validated JSONL lesson line and `helpers/scripts/lessons_validate.py` validates the whole log (also the `lessons-validate` pre-commit hook); task/report templates read the log at task start and record the `Lesson logged` line.
 - Lessons-log storage moved to the local `/opt/data/hermes_one/reference/lessons.jsonl` (source of truth) with `helpers/scripts/lessons_push.py` backing it up to Drive `Hermes/reference/` hourly and after each task close (validates first, pushes only changed md5s, keeps the newest 20 timestamped backups, never overwrites the local file); append/validate helpers, pre-commit hook, and task/report templates now point at the local path.
+- `helpers/scripts/install-agent-tools.sh` + `docker/agent-dev/Dockerfile`: pinned installs for ctx7 (Context7 CLI) and nix-portable so the Tier 2 agent tools survive container rebuilds, with offline pytest coverage.
 
 ## [0.1.0] - 2026-12-22
 

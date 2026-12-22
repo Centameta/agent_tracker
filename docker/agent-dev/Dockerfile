@@ -10,7 +10,8 @@
 #     dependencies (ngspice, arm-none-eabi, device-tree-compiler);
 #   * wasm-pack, trunk, wasm-opt for the browser/dashboard builds;
 #   * PyYAML and pytest for the CI scripts, and an isolated MkDocs venv for
-#     the labwired docs.
+#     the labwired docs;
+#   * ctx7 (Context7 CLI) and nix-portable (Nix via proot, no root).
 #
 # Everything here is additive. The base image's ENTRYPOINT, CMD, runtime user
 # and s6 supervision layout are left untouched, so the container starts as
@@ -55,6 +56,8 @@ ARG WASM_BINDGEN_VERSION=0.2.130
 ARG AST_GREP_VERSION=0.51.3
 ARG OSV_SCANNER_VERSION=2.8.0
 ARG BETTERLEAKS_VERSION=1.10.1
+ARG CTX7_VERSION=0.13.6
+ARG NIX_PORTABLE_VERSION=v012
 
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
@@ -217,6 +220,15 @@ RUN npm install -g --prefix /usr/local --no-audit --no-fund \
     && rm -f /usr/local/bin/sg \
     && npm cache clean --force
 
+# Context7 CLI (ctx7) for current library docs, and nix-portable (Nix without
+# root or /nix) for nixy-edge flakes. The same versioned script installs both
+# into a running container; --skip-verify keeps the image build from
+# downloading the ~600 MB Nix store, which populates on first runtime use.
+COPY helpers/scripts/install-agent-tools.sh /usr/local/bin/install-agent-tools.sh
+RUN chmod 0755 /usr/local/bin/install-agent-tools.sh \
+    && CTX7_VERSION="${CTX7_VERSION}" NIX_PORTABLE_VERSION="${NIX_PORTABLE_VERSION}" \
+       /usr/local/bin/install-agent-tools.sh --prefix /usr/local --skip-verify
+
 # MkDocs toolchain for the labwired docs, in its own venv so it cannot
 # disturb the Hermes environment. The venv bin dir is appended to PATH so
 # `mkdocs` resolves but `python3` still resolves to the Hermes venv.
@@ -248,6 +260,9 @@ RUN git --version \
     && cargo-nextest --version \
     && sccache --version \
     && pre-commit --version \
+    && ctx7 --version \
+    && test -x /usr/local/bin/nix-portable \
+    && test -x /usr/local/bin/nix \
     && bash-language-server --version \
     && yaml-language-server --version \
     && rustup show \
