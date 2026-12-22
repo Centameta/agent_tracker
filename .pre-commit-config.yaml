@@ -26,6 +26,13 @@ repos:
         types: [yaml]
         files: ^\.github/workflows/.*\.ya?ml$
 
+      - id: python-compile
+        name: python compile (helpers/**/*.py)
+        entry: python3 -m py_compile
+        language: system
+        types: [python]
+        files: ^helpers/.*\.py$
+
       - id: json-valid
         name: JSON validity (helpers/**/*.json)
         entry: >-

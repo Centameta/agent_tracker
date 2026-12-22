@@ -1,6 +1,7 @@
 # <task_id>: <Title>
 - **Status:** `done | blocked | failed`
 - **Branch / Commit:** `<branch> @ <short-hash | uncommitted>`
+- **PR:** `<link | none>`
 - **Repo:** `/workspace/nixy-edge`
 - **Date:** `<YYYY-MM-DD>`
 
@@ -10,10 +11,15 @@
 ## Verified
 - **Command:** `<e.g., cargo test>`
 - **Result:** `<X passed, Y failed, Z skipped>`
-- **Not Tested:** `<what was skipped and why, or none>`
+
+## Not Tested
+- <what was skipped and why, or `none`>
 
 ## Risks / Hotspots / Remaining
 - <Uncommitted changes, shared hotspots like `apps/fleet-server/src/main.rs`, or follow-ups>
+
+## Found, not fixed
+- <Separate problem noticed but not fixed here, or `none`>
 
 ## Acceptance Criteria
 - [x] <Criterion 1>
