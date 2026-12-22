@@ -23,9 +23,45 @@ GOOD = {
     "source": "agent",
 }
 
+GOOD_DECISION = {
+    "date": "2026-12-22",
+    "task_id": "t_test",
+    "decision": "Keep the decisions log local with a hash-gated Drive backup.",
+    "why": "Local appends stay instant and one writer avoids sync conflicts.",
+    "alternatives": "Store the log only in Drive.",
+    "status": "active",
+    "source": "agent",
+}
+
+GOOD_HEALTH = {
+    "week": "2026-W52",
+    "from": "2026-12-21",
+    "to": "2026-12-22",
+    "tasks_done": 3,
+    "first_pass": None,
+    "reworked": None,
+    "blocked": 0,
+    "blocked_by_429": 0,
+    "verified_with_tests": 3,
+    "notes": "Computed from task reports; first_pass and reworked are null because reports do not record them.",
+    "source": "agent",
+}
+
 
 def _line(**overrides):
     record = dict(GOOD)
+    record.update(overrides)
+    return json.dumps(record, separators=(",", ":"))
+
+
+def _decision_line(**overrides):
+    record = dict(GOOD_DECISION)
+    record.update(overrides)
+    return json.dumps(record, separators=(",", ":"))
+
+
+def _health_line(**overrides):
+    record = dict(GOOD_HEALTH)
     record.update(overrides)
     return json.dumps(record, separators=(",", ":"))
 
@@ -83,22 +119,49 @@ def _no_find_retry_delay(monkeypatch):
 def _paths(tmp_path):
     log = tmp_path / "lessons.jsonl"
     readme = tmp_path / "lessons-README.md"
+    decisions = tmp_path / "decisions.jsonl"
+    health = tmp_path / "health.jsonl"
+    decisions_readme = tmp_path / "decisions-and-health-README.md"
     if not log.exists():
         log.write_text(_line() + "\n", encoding="utf-8")
     if not readme.exists():
         readme.write_text("# Lessons README\n", encoding="utf-8")
-    return log, readme
+    if not decisions.exists():
+        decisions.write_text(_decision_line() + "\n", encoding="utf-8")
+    if not health.exists():
+        health.write_text(_health_line() + "\n", encoding="utf-8")
+    if not decisions_readme.exists():
+        decisions_readme.write_text("# Decisions and health README\n", encoding="utf-8")
+    return log, readme, decisions, health, decisions_readme
 
 
-def _run(tmp_path, *extra, log_text=None, readme_text=None):
-    log, readme = _paths(tmp_path)
+def _run(
+    tmp_path,
+    *extra,
+    log_text=None,
+    readme_text=None,
+    decisions_text=None,
+    health_text=None,
+    missing=(),
+):
+    log, readme, decisions, health, decisions_readme = _paths(tmp_path)
+    for path in missing:
+        if path.exists():
+            path.unlink()
     if log_text is not None:
         log.write_text(log_text, encoding="utf-8")
     if readme_text is not None:
         readme.write_text(readme_text, encoding="utf-8")
+    if decisions_text is not None:
+        decisions.write_text(decisions_text, encoding="utf-8")
+    if health_text is not None:
+        health.write_text(health_text, encoding="utf-8")
     argv = [
         "--path", str(log),
         "--readme-path", str(readme),
+        "--decisions-path", str(decisions),
+        "--health-path", str(health),
+        "--decisions-readme-path", str(decisions_readme),
         "--folder-id", "folder1",
         "--state", str(tmp_path / "state.json"),
         "--backup-dir", str(tmp_path / "backups"),
@@ -116,19 +179,36 @@ def test_pushes_missing_files_creates_backups_and_state(drive, tmp_path, capsys)
     assert "lessons-push: pushed" in out
     assert "lessons.jsonl (created," in out
     assert "lessons-README.md (created," in out
+    assert "decisions.jsonl (created," in out
+    assert "health.jsonl (created," in out
+    assert "decisions-and-health-README.md (created," in out
     assert drive.files["lessons.jsonl"]["md5Checksum"] == lessons_push.md5_text(log.read_text(encoding="utf-8"))
     assert drive.files["lessons-README.md"]["md5Checksum"] == lessons_push.md5_text(readme.read_text(encoding="utf-8"))
+    assert drive.files["decisions.jsonl"]["md5Checksum"] == lessons_push.md5_text(
+        (tmp_path / "decisions.jsonl").read_text(encoding="utf-8")
+    )
+    assert drive.files["health.jsonl"]["md5Checksum"] == lessons_push.md5_text(
+        (tmp_path / "health.jsonl").read_text(encoding="utf-8")
+    )
+    assert drive.files["decisions-and-health-README.md"]["md5Checksum"] == lessons_push.md5_text(
+        (tmp_path / "decisions-and-health-README.md").read_text(encoding="utf-8")
+    )
     backups = sorted((tmp_path / "backups").iterdir())
-    assert [p.name.split("-")[0] for p in backups] == ["lessons", "lessons"]
+    assert len(backups) == 5
     assert any(p.name.startswith("lessons-") and p.suffix == ".jsonl" for p in backups)
     assert any(p.name.startswith("lessons-README-") and p.suffix == ".md" for p in backups)
+    assert any(p.name.startswith("decisions-") and p.suffix == ".jsonl" for p in backups)
+    assert any(p.name.startswith("health-") and p.suffix == ".jsonl" for p in backups)
+    assert any(p.name.startswith("decisions-and-health-README-") and p.suffix == ".md" for p in backups)
     state = json.loads((tmp_path / "state.json").read_text(encoding="utf-8"))
     assert state["last_action"] == "pushed"
-    assert state["assets"]["log"]["status"] == "pushed"
-    assert state["assets"]["readme"]["status"] == "pushed"
+    for key in ("log", "readme", "decisions_log", "health_log", "decisions_readme"):
+        assert state["assets"][key]["status"] == "pushed"
     log_line = (tmp_path / "push.log").read_text(encoding="utf-8")
     assert "action=pushed" in log_line
     assert "dry_run=false" in log_line
+    assert "decisions_log_status=pushed" in log_line
+    assert "health_log_status=pushed" in log_line
 
 
 def test_second_run_skips_when_unchanged(drive, tmp_path, capsys):
@@ -146,7 +226,7 @@ def test_second_run_skips_when_unchanged(drive, tmp_path, capsys):
 
 
 def test_drive_difference_notes_local_wins_and_overwrites_drive(drive, tmp_path, capsys):
-    log, readme = _paths(tmp_path)
+    log, readme, decisions, health, decisions_readme = _paths(tmp_path)
     local_log = log.read_text(encoding="utf-8")
     drive.files = {
         "lessons.jsonl": {"id": "drive-log", "name": "lessons.jsonl", "md5Checksum": lessons_push.md5_text("stale drive copy\n")},
@@ -202,10 +282,17 @@ def test_dry_run_reports_would_push_without_writing(drive, tmp_path, capsys):
 
 
 def test_dry_run_skips_when_unchanged(drive, tmp_path, capsys):
-    log, readme = _paths(tmp_path)
+    log, readme, decisions, health, decisions_readme = _paths(tmp_path)
     drive.files = {
         "lessons.jsonl": {"id": "d1", "name": "lessons.jsonl", "md5Checksum": lessons_push.md5_text(log.read_text(encoding="utf-8"))},
         "lessons-README.md": {"id": "d2", "name": "lessons-README.md", "md5Checksum": lessons_push.md5_text(readme.read_text(encoding="utf-8"))},
+        "decisions.jsonl": {"id": "d3", "name": "decisions.jsonl", "md5Checksum": lessons_push.md5_text(decisions.read_text(encoding="utf-8"))},
+        "health.jsonl": {"id": "d4", "name": "health.jsonl", "md5Checksum": lessons_push.md5_text(health.read_text(encoding="utf-8"))},
+        "decisions-and-health-README.md": {
+            "id": "d5",
+            "name": "decisions-and-health-README.md",
+            "md5Checksum": lessons_push.md5_text(decisions_readme.read_text(encoding="utf-8")),
+        },
     }
     rc, _, _ = _run(tmp_path, "--dry-run")
     assert rc == 0
@@ -280,13 +367,28 @@ def test_readback_mismatch_returns_three(tmp_path, capsys, monkeypatch):
                 return {"id": args["file_id"]}
             return super().__call__(counter, op, args)
 
-    log, readme = _paths(tmp_path)
+    log, readme, decisions, health, decisions_readme = _paths(tmp_path)
     fake = StaleReadback({
         "lessons.jsonl": {"id": "drive-log", "name": "lessons.jsonl", "md5Checksum": lessons_push.md5_text("old\n")},
         "lessons-README.md": {
             "id": "drive-readme",
             "name": "lessons-README.md",
             "md5Checksum": lessons_push.md5_text(readme.read_text(encoding="utf-8")),
+        },
+        "decisions.jsonl": {
+            "id": "drive-decisions",
+            "name": "decisions.jsonl",
+            "md5Checksum": lessons_push.md5_text(decisions.read_text(encoding="utf-8")),
+        },
+        "health.jsonl": {
+            "id": "drive-health",
+            "name": "health.jsonl",
+            "md5Checksum": lessons_push.md5_text(health.read_text(encoding="utf-8")),
+        },
+        "decisions-and-health-README.md": {
+            "id": "drive-decisions-readme",
+            "name": "decisions-and-health-README.md",
+            "md5Checksum": lessons_push.md5_text(decisions_readme.read_text(encoding="utf-8")),
         },
     })
     monkeypatch.setattr(lessons_push, "gdrive", fake)
@@ -300,14 +402,69 @@ def test_missing_local_log_exits_two(drive, tmp_path, capsys):
     rc = lessons_push.main([
         "--path", str(tmp_path / "nope.jsonl"),
         "--readme-path", str(tmp_path / "readme.md"),
+        "--decisions-path", str(tmp_path / "decisions.jsonl"),
+        "--health-path", str(tmp_path / "health.jsonl"),
+        "--decisions-readme-path", str(tmp_path / "decisions-readme.md"),
         "--state", str(tmp_path / "state.json"),
         "--backup-dir", str(tmp_path / "backups"),
         "--log", str(tmp_path / "push.log"),
         "--lock", str(tmp_path / "push.lock"),
     ])
     assert rc == 2
-    assert "cannot read local lessons log" in capsys.readouterr().err
+    assert "cannot read local lessons.jsonl" in capsys.readouterr().err
     assert drive.calls == []
+
+
+def test_missing_decisions_log_exits_two(drive, tmp_path, capsys):
+    log, readme, decisions, health, decisions_readme = _paths(tmp_path)
+    decisions.unlink()
+    rc = lessons_push.main([
+        "--path", str(log),
+        "--readme-path", str(readme),
+        "--decisions-path", str(decisions),
+        "--health-path", str(health),
+        "--decisions-readme-path", str(decisions_readme),
+        "--state", str(tmp_path / "state.json"),
+        "--backup-dir", str(tmp_path / "backups"),
+        "--log", str(tmp_path / "push.log"),
+        "--lock", str(tmp_path / "push.lock"),
+    ])
+    assert rc == 2
+    assert "cannot read local decisions.jsonl" in capsys.readouterr().err
+    assert drive.calls == []
+
+
+def test_refuses_invalid_decisions_line_before_any_drive_call(drive, tmp_path, capsys):
+    bad = _decision_line(status="maybe") + "\n"
+    rc, _, _ = _run(tmp_path, decisions_text=bad)
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert "lessons-push: refused" in err
+    assert "decisions.jsonl line 1: field 'status' must be one of" in err
+    assert drive.calls == []
+    assert not (tmp_path / "backups").exists()
+
+
+def test_refuses_invalid_health_line_before_any_drive_call(drive, tmp_path, capsys):
+    bad = _health_line(week="2026-W99") + "\n"
+    rc, _, _ = _run(tmp_path, health_text=bad)
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert "health.jsonl line 1: field 'week' is not a real ISO week" in err
+    assert drive.calls == []
+
+
+def test_missing_decisions_readme_is_skipped_but_logs_push(drive, tmp_path, capsys):
+    log, readme, decisions, health, decisions_readme = _paths(tmp_path)
+    rc, _, _ = _run(tmp_path, missing=(decisions_readme,))
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "local decisions-and-health-README.md not found" in out
+    assert "decisions.jsonl (created," in out
+    assert "health.jsonl (created," in out
+    state = json.loads((tmp_path / "state.json").read_text(encoding="utf-8"))
+    assert state["assets"]["decisions_readme"]["status"] == "missing_local"
+    assert "decisions-and-health-README.md" not in drive.files
 
 
 def test_quota_blocked_exits_zero(tmp_path, capsys, monkeypatch):

@@ -494,7 +494,7 @@ def format_result(result: dict[str, Any]) -> str:
     action = result["action"]
     prefix = "lessons-push: "
     if action == "refused":
-        return prefix + f"refused: invalid local lessons log ({len(result['errors'])} error(s)); nothing pushed"
+        return prefix + f"refused: invalid local log ({len(result['errors'])} error(s)); nothing pushed"
     if action == "error":
         return prefix + "error: " + "; ".join(result["errors"])
     if action == "skipped":
@@ -556,6 +556,21 @@ def _parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         help=f"local lessons-README.md (default: ${ENV_README_PATH} or {DEFAULT_README_PATH})",
     )
     parser.add_argument(
+        "--decisions-path",
+        help=f"local decisions.jsonl (default: ${dv.ENV_PATH} or {DEFAULT_DECISIONS_PATH})",
+    )
+    parser.add_argument(
+        "--health-path",
+        help=f"local health.jsonl (default: ${hv.ENV_PATH} or {DEFAULT_HEALTH_PATH})",
+    )
+    parser.add_argument(
+        "--decisions-readme-path",
+        help=(
+            f"local decisions-and-health-README.md (default: ${ENV_DECISIONS_README_PATH} "
+            f"or {DEFAULT_DECISIONS_README_PATH})"
+        ),
+    )
+    parser.add_argument(
         "--folder-id",
         default=os.environ.get(ENV_FOLDER_ID, DEFAULT_FOLDER_ID),
         help=f"Drive reference folder id (default: ${ENV_FOLDER_ID} or {DEFAULT_FOLDER_ID})",
@@ -575,6 +590,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = _parse_args(argv)
     lessons_path = lv.resolve_path(args.path)
     readme_path = Path(args.readme_path or os.environ.get(ENV_README_PATH) or DEFAULT_README_PATH)
+    decisions_path = dv.resolve_path(args.decisions_path)
+    health_path = hv.resolve_path(args.health_path)
+    decisions_readme_path = Path(
+        args.decisions_readme_path
+        or os.environ.get(ENV_DECISIONS_README_PATH)
+        or DEFAULT_DECISIONS_README_PATH
+    )
     backup_dir = Path(args.backup_dir)
     log_path = Path(args.log)
     lock = RunLock(args.lock, stale_min=25)
@@ -588,6 +610,9 @@ def main(argv: Optional[list[str]] = None) -> int:
             result = run_sync(
                 lessons_path=lessons_path,
                 readme_path=readme_path,
+                decisions_path=decisions_path,
+                health_path=health_path,
+                decisions_readme_path=decisions_readme_path,
                 folder_id=args.folder_id,
                 backup_dir=backup_dir,
                 keep=args.keep,
@@ -621,7 +646,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             print(f"NOTE: {note}")
         if result["action"] in ("refused", "error"):
             for line in result["errors"]:
-                print(f"  {lessons_path}: {line}" if result["action"] == "refused" else f"  {line}", file=sys.stderr)
+                print(f"  {line}", file=sys.stderr)
             print(format_result(result), file=sys.stderr)
         else:
             print(format_result(result))
