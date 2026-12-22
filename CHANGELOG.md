@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Lessons-log workflow: `helpers/scripts/lessons_append.py` appends one validated JSONL lesson line and `helpers/scripts/lessons_validate.py` validates the whole log (also the `lessons-validate` pre-commit hook); task/report templates read the log at task start and record the `Lesson logged` line.
+
 ## [0.1.0] - 2026-12-22
 
 ### Added

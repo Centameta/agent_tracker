@@ -22,3 +22,17 @@ def test_task_inbox_prompts_verify_act_reverify_and_self_review() -> None:
     assert "reference/agent-best-practices.md" in inbox
     for step in ("Verify first", "Act:", "Re-verify", "Self-review"):
         assert step in inbox
+
+
+def test_task_inbox_wires_the_lessons_log_in_and_out() -> None:
+    inbox = _read("task-inbox.md")
+    assert "reference/lessons.jsonl" in inbox
+    assert "Lessons in:" in inbox
+    assert "Lesson out:" in inbox
+    assert "lessons_append.py" in inbox
+    assert "lessons_validate.py" in inbox
+
+
+def test_task_report_has_lesson_logged_line() -> None:
+    report = _read("task-report.md")
+    assert "- **Lesson logged:**" in report
