@@ -100,13 +100,43 @@ def _mem_summary() -> str:
     return f"MEMORY={_fmt(mem_len, mem_lim, mem_cfg is not None)}, USER={_fmt(usr_len, usr_lim, usr_cfg is not None)}"
 
 
-def _cron_mode() -> str:
+def _yaml_section_str(text: str, section: str, key: str) -> str | None:
+    in_section = False
+    for raw in text.splitlines():
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if not raw[0].isspace():
+            if in_section:
+                break
+            m_sec = re.match(rf"^{re.escape(section)}\s*:([^#]*)", raw)
+            if m_sec:
+                m_in = re.search(
+                    rf"\b{re.escape(key)}\s*:\s*['\"]?([A-Za-z0-9_-]+)['\"]?(?:\s|$|,|\}})",
+                    m_sec.group(1),
+                )
+                if m_in:
+                    return m_in.group(1)
+                in_section = True
+            continue
+        if in_section:
+            m = re.match(
+                rf"^[ \t]+{re.escape(key)}\s*:\s*['\"]?([A-Za-z0-9_-]+)['\"]?(?:\s|$|#|,|\}})",
+                raw,
+            )
+            if m:
+                return m.group(1)
+    return None
+
+
+def _approvals_summary() -> str:
     try:
         text = CONFIG_FILE.read_text(encoding="utf-8", errors="replace")
-        m = re.search(r"^\s*cron_mode\s*:\s*['\"]?([A-Za-z0-9_-]+)", text, re.M)
-        return m.group(1) if m else "unset"
     except Exception as exc:
-        return f"unreadable ({exc})"
+        return f"approvals=unreadable ({exc})"
+    mode = _yaml_section_str(text, "approvals", "mode") or "unset"
+    cron_mode = _yaml_section_str(text, "approvals", "cron_mode") or "unset"
+    return f"approvals_mode={mode} | cron_mode={cron_mode}"
 
 
 def _env_line() -> str:
@@ -120,7 +150,7 @@ def _env_line() -> str:
     return (
         f"[harness] live-env: tools={tool_status} | "
         f"rustc={rustc_ver} (toolchains: {tc_str}) | nix={nix_ver} | "
-        f"mem={_mem_summary()} | cron_mode={_cron_mode()}"
+        f"mem={_mem_summary()} | {_approvals_summary()}"
     )
 
 
