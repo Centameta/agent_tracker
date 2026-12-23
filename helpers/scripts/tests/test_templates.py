@@ -32,7 +32,10 @@ def test_task_inbox_wires_the_lessons_log_in_and_out() -> None:
     assert "Lesson out:" in inbox
     assert "lessons_append.py" in inbox
     assert "lessons_validate.py" in inbox
-    assert "lessons_push.py" in inbox
+    # Logs are pushed once a day at the end of the day, never per task.
+    assert "run `helpers/scripts/lessons_push.py`" not in inbox
+    assert "f46459e995a7" in inbox
+    assert "23:50 UTC" in inbox
     assert "/opt/data/hermes_one/drive/" not in inbox
 
 

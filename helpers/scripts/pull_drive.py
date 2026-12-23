@@ -58,7 +58,7 @@ STATE_PATH = Path(os.environ.get("PULL_DRIVE_STATE", "/opt/data/hermes_one/state
 LOG_PATH = Path(os.environ.get("PULL_DRIVE_LOG", "/opt/data/hermes_one/logs/pull_drive.log"))
 LOCK_PATH = Path(os.environ.get("PULL_DRIVE_LOCK", "/opt/data/state/pull-drive.lock"))
 LOCK_STALE_MIN = int(os.environ.get("PULL_DRIVE_LOCK_STALE_MIN", "30"))
-FOLDER_REFRESH_HOURS = int(os.environ.get("PULL_DRIVE_FOLDER_REFRESH_HOURS", "24"))
+FOLDER_REFRESH_HOURS = int(os.environ.get("PULL_DRIVE_FOLDER_REFRESH_HOURS", "168"))
 PAGE_SIZE = int(os.environ.get("PULL_DRIVE_PAGE_SIZE", "1000"))
 PENDING_PREFIX = "kanban-inbox/pending/"
 FOLDER_MIME = "application/vnd.google-apps.folder"
@@ -177,8 +177,10 @@ def _list_pages(counter: ApiCounter, folder_id: str, fields: str, q: Optional[st
 def build_folder_map(counter: ApiCounter):
     """Full recursive listing of Hermes/: folders map, file ids, and id -> rel path.
 
-    Costs one FIND_FILE call per folder (~16 for the Hermes tree); meant to run
-    at most once per day.
+    Costs one FIND_FILE call per folder (~24 for the Hermes tree); meant to run
+    at most once per week. New folders created between refreshes are learned
+    from the LIST_CHANGES feed (see process_change), so a weekly refresh only
+    re-baselines the tree.
     """
     folders: dict[str, dict[str, Optional[str]]] = {}
     drive_ids: set[str] = set()
