@@ -82,6 +82,7 @@ Key directories:
 | `helpers/templates/` | `task-inbox.md`, `task-report.md`, `daily-summary.md`, `preflight-check.md`, `rejected-note.md` (mirrored in Drive `Hermes/templates/`). |
 | `agent-control-plane/` | Git-backed multi-node coordination scaffold: `AGENTS.txt` boot protocol, `README.txt` operator guide, `scripts/` (`validate_repo.py`, `node_probe.py`, `index_state.py`, `sync_and_claim.sh`), `nodes/*.spec.yaml`, `projects/`, `guidelines/`, `skills/`, `notes/`, append-only `state/*.jsonl` and `logs/*.jsonl`. |
 | `docker/agent-dev/` | `Dockerfile`, `README.md`, `verify-tools.sh` — the Centameta agent image and tool verification. |
+| [`docker/hermes/`](../docker/hermes/README.md) | Portable Compose deployment, configuration, migration, and operations. |
 | `docs/` | `INDEX.md` (this file), `RELEASE_PROTOCOL.md` (versioning + release workflow), `release-dryrun.txt` (read-only `release.py` dry-run evidence), `runbooks/ubuntu-pilot.md`, `architecture/platform-and-security.md`. |
 | `ROADMAP.md` | Track A (coding agents) and Track B (customer agent services) milestones with pass criteria. |
 | `.github/workflows/` | `validate.yml` (control-plane validator on push), `reconcile.yml` (node-claim reconciliation on `nodes/**`). |

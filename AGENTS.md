@@ -69,6 +69,7 @@ CI runs `agent-control-plane/scripts/validate_repo.py` on every push
   `sync_and_claim.sh`), `nodes/`, `projects/`, `guidelines/`, `skills/`,
   `notes/`, `state/`, `logs/`
 - `docker/agent-dev/` — `Dockerfile`, `README.md`, `verify-tools.sh`
+- `docker/hermes/` — portable gateway Compose deployment and runbook
 - `docs/INDEX.md` — map of repos, container, Drive folders, workflows
 - `docs/RELEASE_PROTOCOL.md`, `docs/runbooks/ubuntu-pilot.md`,
   `docs/architecture/platform-and-security.md`

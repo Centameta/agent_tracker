@@ -1,0 +1,7 @@
+# Only the explicitly copied helper belongs in the image build context.
+*
+!helpers/
+helpers/*
+!helpers/scripts/
+helpers/scripts/*
+!helpers/scripts/install-agent-tools.sh

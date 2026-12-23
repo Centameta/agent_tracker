@@ -1,0 +1,61 @@
+services:
+  hermes:
+    image: ${HERMES_IMAGE:-hermes-agent:local}
+    build:
+      context: ../..
+      dockerfile: docker/agent-dev/Dockerfile
+      args:
+        BASE_IMAGE: ${HERMES_BASE_IMAGE:-nousresearch/hermes-agent@sha256:31757ca295c4f050a47c2712bf9f2dcb5bc5d0ce3478c9709aa730d81388638b}
+    restart: unless-stopped
+    init: true
+    shm_size: 1gb
+    stop_grace_period: 30s
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      HOME: /opt/data
+      HERMES_HOME: /opt/data
+      HERMES_WRITE_SAFE_ROOT: /opt/data:/workspace
+      TMPDIR: /opt/data/cache/scratch
+    ports:
+      - "127.0.0.1:${HERMES_WEBAPP_PORT:-9120}:9120"
+    volumes:
+      - type: bind
+        source: ${HERMES_DATA_DIR:-./runtime/data}
+        target: /opt/data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HERMES_WORKSPACE_DIR:-./runtime/workspace}
+        target: /workspace
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ../..
+        target: /workspace/agent_tracker
+    working_dir: /workspace
+    # Direct gateway mode bypasses the image's stage2 dependency refresh.
+    entrypoint:
+      - /opt/hermes/.venv/bin/python
+      - -c
+      - |
+        import os
+        import sys
+        from pathlib import Path
+
+        from pm.recovery import refresh_dependencies
+
+        print("Hermes dependency environment:", refresh_dependencies(Path("/opt/hermes")), flush=True)
+        os.execvp(sys.argv[1], sys.argv[1:])
+    command: ["hermes", "gateway", "run", "--listen", "0.0.0.0:9120"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9120/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev

@@ -1,0 +1,106 @@
+# Hermes Docker deployment
+
+This is the portable Compose deployment. It builds the
+[agent-dev image](../agent-dev/README.md), mounts this checkout at
+`/workspace/agent_tracker`, and stores Hermes configuration and state outside
+Git. The UI is published on host loopback only. Use Docker Engine or Docker
+Desktop with Compose v2 and Linux containers. The image build has amd64 and
+arm64 paths. Compose configuration and build-context checks passed on Linux
+amd64; a full fresh-install smoke test remains to be run.
+
+## New installation
+
+From `docker/hermes/` in your checkout, prepare the defaults below. Use an
+unprivileged Docker host account. If you choose custom paths in `.env`, create
+those directories and the scripts link there instead.
+
+```sh
+cp -n .env.example .env
+# Set PUID and PGID in .env to the output of id -u and id -g on Linux.
+umask 077
+mkdir -p runtime/data/cache/scratch runtime/workspace
+ln -s /workspace/agent_tracker/helpers/scripts runtime/data/scripts
+docker compose config --quiet
+docker compose build
+docker compose run --rm --no-deps hermes hermes webapp password
+docker compose up -d --wait --wait-timeout 180
+docker compose ps
+curl -fsS http://127.0.0.1:9120/api/health
+```
+
+Run the `ln` command only for a new data directory. On an existing data
+directory, check that `scripts` points at the canonical scripts or reconcile
+the files it contains before changing it. The data and workspace need to be
+writable by the container UID/GID. Host port `9120` can be overridden with
+`HERMES_WEBAPP_PORT` (the container always listens on `9120`).
+Set the dashboard password before first startup. Hermes requires authentication
+for the container's non-loopback listener even though Docker publishes it only
+to host loopback. A restored installation with dashboard authentication already
+configured does not need a new password.
+
+## Configure the agent
+
+The Compose `.env` controls host paths, UID/GID and ports. Hermes itself
+reads `/opt/data/config.yaml` and `/opt/data/.env`. Use the setup UI at
+`http://127.0.0.1:9120`, or run `docker compose exec hermes hermes setup`
+and restart the service after setup. Put provider keys only in the Hermes
+data directory or your secret backend. Do not copy production credentials
+into the checkout, build arguments, or the Compose `.env`.
+
+- Authenticate GitHub and external connectors for this installation if
+  needed. Do not copy tokens or assume a cached connector catalog proves
+  access. See the [connector inventory](../../helpers/connectors/).
+- Review the [skills, plugins, and MCP inventories](../../helpers/) before
+  enabling integrations. Host-specific MCP paths, connector credentials,
+  separately installed skills/plugins, and checkout repositories must be
+  provisioned or restored separately.
+- Use the [schedule inventory](../../helpers/config/schedules.md) when
+  configuring cron. No production schedules are automatically imported into
+  a fresh installation.
+- Clone additional work repositories into the workspace directory. The
+  current `agent_tracker` checkout is always mounted at the canonical path.
+
+Keep the loopback binding. If administering a remote host, use an SSH tunnel
+or an appropriately authenticated private access layer rather than publishing
+the dashboard to the internet.
+
+## Move or recover an existing installation
+
+1. Stop the old gateway for a consistent backup. Back up the entire Hermes
+   data directory privately and preserve permissions and symlinks. It holds
+   configuration, cron/jobs, databases, memory, skills, credentials, and
+   dependency state. Do not add the backup to Git.
+2. Restore the backup on the new host, or point `HERMES_DATA_DIR` at the
+   existing data directory if moving Compose on the same host. Set the
+   workspace and UID/GID in the new Compose `.env`. Verify `/opt/data/scripts`
+   still maps to `/workspace/agent_tracker/helpers/scripts`.
+3. Re-provision host-specific mounts or credentials, using a local override
+   outside Git if needed. Start only one gateway per data directory to avoid
+   double cron runs and concurrent state writes. Confirm health, connector
+   authorization, and expected schedules before resuming unattended work.
+
+The repository is enough to build and boot a fresh gateway, but not to
+recover private settings or historical runtime data without a backup.
+
+## Operations
+
+Run from `docker/hermes/`:
+
+```sh
+docker compose logs -f hermes
+docker compose exec hermes bash /workspace/agent_tracker/docker/agent-dev/verify-tools.sh
+docker compose exec hermes python3 /workspace/agent_tracker/helpers/scripts/hermes_health_scan.py --json
+docker compose stop hermes
+```
+
+The full health scan expects an initialized profile with cron state and a
+connector ledger. A fresh profile can report those sections missing.
+Startup refreshes the selected dependency environment for the image's lock
+file. If it reports `fallback` or drift persists, check the startup log and
+run the health scan; don't edit `/opt/hermes/.venv` or delete persisted
+dependency state manually.
+
+The default Hermes base is pinned by digest. To upgrade, set
+`HERMES_BASE_IMAGE` to the new digest, back up live data, and test the build and
+gateway on a separate project, port, and data directory before rollout.
+Keep the prior image tag and data backup for rollback.
