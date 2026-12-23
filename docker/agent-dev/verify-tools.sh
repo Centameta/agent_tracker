@@ -39,6 +39,11 @@ check git git --version
 check gh gh --version
 check jq jq --version
 check sqlite3 sqlite3 --version
+check rsync rsync --version
+check unzip unzip -v
+check zip zip -v
+check lsof lsof -v
+check ast-grep ast-grep --version
 check shfmt shfmt --version
 check yq yq --version
 check actionlint actionlint -version
@@ -54,7 +59,7 @@ check wasm-pack wasm-pack --version
 check trunk trunk --version
 check wasm-opt wasm-opt --version
 check shellcheck shellcheck --version
-check python3 python3 -c 'import platform, yaml, pytest; print("Python %s (PyYAML %s, pytest %s)" % (platform.python_version(), yaml.__version__, pytest.__version__))'
+check dev-python dev-python -c 'import platform, yaml, pytest; print("Python %s (PyYAML %s, pytest %s)" % (platform.python_version(), yaml.__version__, pytest.__version__))'
 check mkdocs mkdocs --version
 check cargo cargo --version
 check rustc rustc --version
@@ -65,4 +70,4 @@ if ((${#missing[@]} > 0)); then
     exit 1
 fi
 
-printf '\nAll %d tools verified.\n' 24
+printf '\nAll %d tools verified.\n' 29

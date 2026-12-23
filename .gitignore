@@ -35,6 +35,7 @@ secrets/
 .credentials/
 
 # --- Runtime / generated output ------------------------------------------
+docker/hermes/runtime/
 # helpers/ holds versioned scripts, templates and manifests only.
 helpers/runtime/
 helpers/state/

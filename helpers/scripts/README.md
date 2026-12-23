@@ -8,6 +8,23 @@ Hermes cron entries that store the bare filenames (`pull_drive.py`,
 resolve inside `$HERMES_HOME/scripts/`; absolute paths, `..` traversal, and
 per-file symlinks pointing outside that directory are rejected at run time.
 
+For an on-demand container inventory, run from the Docker host:
+
+```sh
+docker exec hermes python3 /workspace/agent_tracker/helpers/scripts/hermes_health_scan.py
+docker exec hermes python3 /workspace/agent_tracker/helpers/scripts/hermes_health_scan.py --json
+```
+
+The summary flags incomplete checks and known warnings. JSON includes the
+individual toolsets, skills, plugins, MCP servers, scripts, cron jobs, connector
+activity, and package versions. Configured, present, and last observed are not
+proof that a remote integration works now. Python package counts cover only
+the interpreter running the scanner; script syntax checks do not execute the
+script. Connector outcomes come from the local ledger, not fresh calls. The
+scan does not run cron jobs, probe MCP servers, call hosted connectors, or
+report credentials and endpoints.
+It exits `1` if a check could not complete, while still reporting other results.
+
 || File | Purpose | Runtime | Env vars (names only) ||
 ||---|---|---|---|
 || `quota_guard.py` | Shared UTC connector-call ledger + quota circuit breaker: SQLite ledger `/opt/data/state/connector_ledger.db` (schema: `ts_utc`, `utc_day`, `caller_job_id`, `caller_type`, `connector`, `op`, `status`, `error_code`, `request_id`, `latency_ms`, `retry_count`, `dry_run`, `warn`, `source_key`), circuit state `/opt/data/state/quota_circuit.json`. Thresholds: 70% WARN (once/UTC day), 85% soft-stop blocks low-priority sync (`pull_drive`), 100% or any `429 DAILY_LIMIT_REACHED` trips the circuit until next 00:02 UTC (one alert/UTC day, auto-reset). Subcommands: `status`, `summary --day`, `trip --reason`, `reset`, `reconcile-agent-calls --day`, `purge --days`. | `python3` (stdlib) | `QUOTA_LEDGER_DB`, `QUOTA_STATE_PATH`, `QUOTA_CONFIG_PATH`, `QUOTA_LOCK_PATH`, `QUOTA_EVENT_LOG`, `QUOTA_DAILY_LIMIT`, `QUOTA_WARN_PCT`, `QUOTA_SOFT_STOP_PCT`, `QUOTA_HARD_STOP_PCT`, `QUOTA_JITTER_SECONDS`, `QUOTA_RETENTION_DAYS`, `QUOTA_MAX_5XX_RETRIES` |

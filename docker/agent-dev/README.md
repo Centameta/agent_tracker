@@ -14,6 +14,8 @@ image.
 | Rust targets | `thumbv6m-none-eabi`, `thumbv7m-none-eabi`, `thumbv7em-none-eabi`, `thumbv7em-none-eabihf`, `thumbv8m.main-none-eabi`, `riscv32i-unknown-none-elf`, `riscv32im-unknown-none-elf`, `riscv32imc-unknown-none-elf`, `wasm32-unknown-unknown` | CI cross-compilation in both Rust repos |
 | rustfmt, clippy | per toolchain | `cargo fmt` / `cargo clippy` gates |
 | `gh`, `jq`, `git-lfs`, `tree`, `less`, `shellcheck`, `sqlite3`, `git-delta` | pinned / distro | GitHub workflow and script work, read-only DB queries, readable diffs |
+| `rsync`, `unzip`, `zip`, `lsof` | distro | file transfer, archives, and process diagnostics |
+| `ast-grep` | 0.51.3 | structural code search; native binary installed by its npm postinstall |
 | `shfmt`, `yq`, `actionlint`, `cargo-nextest`, `sccache` | 3.15.0, 4.55.1, 1.7.12, 0.9.154, 0.21.0 | shell/YAML/workflow linting, faster Rust tests and cached builds |
 | `pre-commit` | 4.7.0 | git hooks across active repos |
 | `ctx7` (Context7 CLI) | 0.13.6 | current library docs without an MCP server (`ctx7 search` / `ctx7 docs`) |
@@ -24,7 +26,7 @@ image.
 | `wasm-pack` | 0.13.1 | labwired browser build (the version CI pins) |
 | `wasm-opt` (Binaryen) | 134 | wasm release optimization |
 | `trunk` | 0.22.2 | nixy-edge dashboard build |
-| PyYAML, pytest | 6.0.5, 9.2.0 | CI scripts, installed into the Hermes venv |
+| PyYAML, pytest | 6.0.5, 9.2.0 | CI scripts, installed with pre-commit in `/opt/dev-venv` |
 | MkDocs Material + mermaid2 | 9.8.3, 1.2.3 | labwired docs, isolated in `/opt/docs-venv` |
 
 Not included: the Espressif `esp` rustup channel (only needed for the Xtensa
@@ -32,6 +34,9 @@ firmware crates in `labwired`; install `espup` inside the container if a task
 touches them). `nix` is included as nix-portable (proot runtime, no root or
 `/nix` needed); its store downloads into `$HOME/.nix-portable` on first `nix`
 use. `ci_local.sh` still runs the `nixy-edge` checks without nix when needed.
+
+Use `dev-python -m pytest` inside the image for the pinned development tools.
+`python3` still uses Hermes's own environment, which the overlay does not modify.
 
 ## Build
 
@@ -45,23 +50,9 @@ docker build -f docker/agent-dev/Dockerfile \
 Override `BASE_IMAGE` to match the tag the compose service already runs, for
 example `--build-arg BASE_IMAGE=nousresearch/hermes-agent:stable`.
 
-With Compose, replace the service's inline build section with:
-
-```yaml
-services:
-  hermes:
-    build:
-      context: /path/to/agent_tracker
-      dockerfile: docker/agent-dev/Dockerfile
-      args:
-        BASE_IMAGE: nousresearch/hermes-agent:latest
-    environment:
-      # Agent file tools may write inside /workspace as well as /opt/data
-      # (os.pathsep-separated list; without this, writes to repos are denied).
-      HERMES_WRITE_SAFE_ROOT: /opt/data:/workspace
-```
-
-Then `docker compose up -d --build`.
+For Compose, use the [portable Hermes deployment](../hermes/README.md).
+It builds this Dockerfile and refreshes the persistent dependency selection
+before starting the gateway.
 
 ## Verifying after a rebuild
 

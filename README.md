@@ -4,6 +4,8 @@ This repository holds the internal coding-agent setup, its Git-backed control
 plane, and future customer agent services. Customer services deploy separately
 and do not depend on the internal tracker at runtime.
 
+- [Hermes Docker deployment](docker/hermes/README.md): build, configure,
+  migrate, and operate the gateway on a Docker host.
 - [Roadmap](ROADMAP.md): phases and acceptance criteria for both tracks.
 - [Ubuntu pilot runbook](docs/runbooks/ubuntu-pilot.md): supervised Copilot and
   private T3 Code setup.

@@ -9,8 +9,8 @@
 #   * gh, jq, git-lfs, clang/libclang (bindgen), and the labwired test
 #     dependencies (ngspice, arm-none-eabi, device-tree-compiler);
 #   * wasm-pack, trunk, wasm-opt for the browser/dashboard builds;
-#   * PyYAML and pytest for the CI scripts, and an isolated MkDocs venv for
-#     the labwired docs;
+#   * PyYAML, pytest and pre-commit in a development venv, and an isolated
+#     MkDocs venv for the labwired docs;
 #   * ctx7 (Context7 CLI) and nix-portable (Nix via proot, no root).
 #
 # Everything here is additive. The base image's ENTRYPOINT, CMD, runtime user
@@ -84,14 +84,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libngspice0 \
         libssl-dev \
         less \
+        lsof \
         ngspice \
         pkg-config \
         python3-pip \
         python3-venv \
+        rsync \
         shellcheck \
         sqlite3 \
         tree \
+        unzip \
         xz-utils \
+        zip \
     && rm -rf /var/lib/apt/lists/* \
     && ln -sf /usr/bin/fdfind /usr/local/bin/fd
 
@@ -175,11 +179,17 @@ RUN set -eu; \
             "wasm-bindgen-${WASM_BINDGEN_VERSION}-${wbg_arch}-unknown-linux-musl/wasm-bindgen"; \
     chmod 0755 /usr/local/bin/wasm-bindgen
 
-# Python modules the repo CI scripts import. `python3` on PATH is the Hermes
-# venv interpreter; pip3 from the bundled toolchain installs into that venv
-# and resolves against its existing packages instead of shadowing them.
-RUN /opt/hermes/tools/python-*/bin/pip3 --python /opt/hermes/.venv/bin/python \
-        install --no-cache-dir "PyYAML==${PYYAML_VERSION}" "pytest==${PYTEST_VERSION}" "pre-commit==${PRECOMMIT_VERSION}"
+# Install dev tools separately; only the dev venv sees Hermes dependencies
+# so tests can import Hermes modules without changing its lock-managed venv.
+RUN runtime_site="$(/opt/hermes/.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')" \
+    && uv venv --python /opt/hermes/.venv/bin/python /opt/dev-venv \
+    && uv pip install --no-cache --python /opt/dev-venv/bin/python \
+        "PyYAML==${PYYAML_VERSION}" "pytest==${PYTEST_VERSION}" "pre-commit==${PRECOMMIT_VERSION}" \
+    && /opt/dev-venv/bin/python -c 'from pathlib import Path; import sys, sysconfig; Path(sysconfig.get_path("purelib"), "hermes-runtime.pth").write_text("\n".join(sys.argv[1:]) + "\n", encoding="utf-8")' /opt/hermes "$runtime_site" \
+    && printf '#!/bin/sh\nexec /opt/dev-venv/bin/python "$@"\n' > /usr/local/bin/dev-python \
+    && chmod 0755 /usr/local/bin/dev-python \
+    && ln -s /opt/dev-venv/bin/pytest /usr/local/bin/pytest \
+    && ln -s /opt/dev-venv/bin/pre-commit /usr/local/bin/pre-commit
 
 # Developer CLIs from pinned release tarballs (shell/YAML/CI linting and faster
 # Rust tests/builds): shfmt, yq, actionlint, cargo-nextest, sccache.
@@ -214,6 +224,7 @@ RUN set -eu; \
 
 # Language servers for shell/YAML editing (npm is present in the base image).
 RUN npm install -g --prefix /usr/local --no-audit --no-fund \
+        --allow-scripts "@ast-grep/cli@${AST_GREP_VERSION}" \
         "bash-language-server@${BASH_LS_VERSION}" \
         "yaml-language-server@${YAML_LS_VERSION}" \
         "@ast-grep/cli@${AST_GREP_VERSION}" \
@@ -249,9 +260,15 @@ RUN git --version \
     && sqlite3 --version \
     && fd --version \
     && ip -V \
+    && rsync --version \
+    && unzip -v \
+    && zip -v \
+    && lsof -v \
     && uv --version \
     && wasm-bindgen --version \
-    && ast-grep --version \
+    && ast_grep_version="$(ast-grep --version 2>&1)" \
+    && printf '%s\n' "$ast_grep_version" \
+    && test "$ast_grep_version" = "ast-grep ${AST_GREP_VERSION}" \
     && osv-scanner --version \
     && (betterleaks version || betterleaks --version) \
     && shfmt --version \
@@ -273,7 +290,7 @@ RUN git --version \
     && wasm-pack --version \
     && trunk --version \
     && wasm-opt --version \
-    && python3 -c "import yaml, pytest; print('python ok', yaml.__version__, pytest.__version__)" \
+    && dev-python -c "import yaml, pytest; print('dev python ok', yaml.__version__, pytest.__version__)" \
     && mkdocs --version
 
 USER 1000:1000
