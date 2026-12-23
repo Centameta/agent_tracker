@@ -126,6 +126,20 @@ def isolated(tmp_path, monkeypatch):
     return fake, state_file, log_file, lock_file
 
 
+def test_folder_map_refresh_is_weekly_by_default() -> None:
+    from datetime import datetime, timedelta, timezone
+
+    assert pull_drive.FOLDER_REFRESH_HOURS >= 168
+    now = datetime.now(timezone.utc)
+    state = {
+        "folders": {ROOT: {"name": "Hermes", "parent_id": None}},
+        "folders_refreshed_at": (now - timedelta(days=2)).isoformat(),
+    }
+    assert pull_drive._needs_folder_refresh(state) is False
+    state["folders_refreshed_at"] = (now - timedelta(days=8)).isoformat()
+    assert pull_drive._needs_folder_refresh(state) is True
+
+
 def test_first_run_downloads_and_saves_state_atomically(isolated):
     fake, state_file, log_file, lock_file = isolated
     fake.downloads = {"f1": b"# Alpha\n\nalpha body\n"}

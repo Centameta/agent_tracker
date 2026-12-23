@@ -22,7 +22,8 @@ from an ingestion run. Every task worker reads `reference/engineering-standards.
 `helpers/scripts/lessons_push.py`) before starting; it must not reverse an
 `active` decision without a new superseding line. Workers append at least one
 lesson line with `helpers/scripts/lessons_append.py`, append a decision line
-with `helpers/scripts/decisions_append.py` when they make a real choice, record
-the weekly line from `/opt/data/hermes_one/reference/health.jsonl`
-(`helpers/scripts/health_weekly.py`), and push the backups with
-`helpers/scripts/lessons_push.py` before closing.
+with `helpers/scripts/decisions_append.py` when they make a real choice, and
+record the weekly line from `/opt/data/hermes_one/reference/health.jsonl`
+(`helpers/scripts/health_weekly.py`). Logs are local-only during a task; cron
+`f46459e995a7` backs them up to Drive `Hermes/reference/` once a day at the end
+of the day (23:50 UTC), so workers do not run `lessons_push.py`.

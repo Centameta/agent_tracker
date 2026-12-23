@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Lessons-log storage moved to the local `/opt/data/hermes_one/reference/lessons.jsonl` (source of truth) with `helpers/scripts/lessons_push.py` backing it up to Drive `Hermes/reference/` hourly and after each task close (validates first, pushes only changed md5s, keeps the newest 20 timestamped backups, never overwrites the local file); append/validate helpers, pre-commit hook, and task/report templates now point at the local path.
 - `helpers/scripts/install-agent-tools.sh` + `docker/agent-dev/Dockerfile`: pinned installs for ctx7 (Context7 CLI) and nix-portable so the Tier 2 agent tools survive container rebuilds, with offline pytest coverage.
 
+### Changed
+
+- Drive cadence reduced (quota budget 1,000 calls/day): cron `f46459e995a7` (`lessons_push.py`) now runs once a day at the end of the day (23:50 UTC) instead of hourly and workers no longer run it per task (the task template keeps lessons/decisions/health logs local until the daily backup); cron `173533a81db1` (`pull_drive.py`) runs daily at 06:15 instead of every 2 h and its folder-map refresh default is now weekly (`PULL_DRIVE_FOLDER_REFRESH_HOURS=168`; new folders are learned from `LIST_CHANGES`); cron `8d548e868aab` (`inbox_precheck.py`) polls the Drive inbox hourly at :20 instead of every 30 min.
+
 ## [0.1.0] - 2026-12-22
 
 ### Added
