@@ -126,7 +126,7 @@ def create_kanban_card(title: str, body: str, key: str, priority: int) -> Option
                 conn,
                 title=title,
                 body=body,
-                assignee=None,
+                assignee="default",
                 created_by="drive-inbox-precheck",
                 priority=priority,
                 idempotency_key=key,
