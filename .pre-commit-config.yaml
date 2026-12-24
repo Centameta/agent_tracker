@@ -65,6 +65,13 @@ repos:
         pass_filenames: false
         always_run: true
 
+      - id: task-close-validate
+        name: task-close validation (branch, task-report, helpers secrets)
+        entry: python3 helpers/scripts/task_close_check.py --hook
+        language: system
+        pass_filenames: false
+        always_run: true
+
       - id: trailing-whitespace
         name: trailing whitespace
         entry: >-
