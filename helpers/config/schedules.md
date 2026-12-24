@@ -1,8 +1,8 @@
 # Active Schedules & Routines
 
 Hermes cron jobs for profile `default` on this node, regenerated from live
-`/opt/data/cron/jobs.json` on **2026-12-23 06:51 UTC** (11 jobs, `updated_at`
-`2026-12-23T06:50:44Z`). All schedules are in **UTC** (every job carries
+`/opt/data/cron/jobs.json` on **2026-12-24 02:30 UTC** (12 jobs, `updated_at`
+`2026-12-24T02:30:06Z`). All schedules are in **UTC** (every job carries
 `timezone: UTC`; the scheduler timezone is `UTC`). PST = UTC-8, PDT = UTC-7.
 
 ## Job table
@@ -12,6 +12,7 @@ Hermes cron jobs for profile `default` on this node, regenerated from live
 | `327779e2fa11` | Daily pre-flight check | `0 1 * * *` | daily 01:00 | 17:00 (prev day) / 18:00 | No-agent script | `script: publish_preflight.py` | `local` | ≤4 (`FIND_FILE` probe + folder lookup + `CREATE_FILE_FROM_TEXT` + readback `FIND_FILE`) | `/opt/data/state/preflight-publish.lock` (`RunLock`, non-blocking, 25 min stale steal) | non-zero exit recorded in `executions.db`; quota pre-check exits `SKIPPED_*` without connector calls; log `hermes_one/logs/preflight_publish.log` |
 | `173533a81db1` | Drive pull (Hermes mirror) | `15 6 * * *` | daily 06:15 | 22:15 (prev day) / 23:15 | No-agent script | `script: pull_drive.py` | `local` | 1 (`LIST_CHANGES` idle tick); ~24-call folder refresh once per week (`PULL_DRIVE_FOLDER_REFRESH_HOURS=168`); +1 per new/changed file | `/opt/data/state/pull-drive.lock` (`RunLock`, non-blocking, 30 min stale steal) | exit 3 on connector error → `last_failure` + `cron_incidents`; 429/`DAILY_LIMIT_REACHED` → `SKIPPED_QUOTA`, no retry storm; log `hermes_one/logs/pull_drive.log` |
 | `f46459e995a7` | Lessons/decisions log Drive backup (end of day) | `50 23 * * *` | daily 23:50 | 15:50 / 16:50 | **No-agent script** | `script: lessons_push.py` (covers `lessons.jsonl`, `decisions.jsonl`, `health.jsonl` + both READMEs) | `local` | 1 folder `FIND_FILE` listing when unchanged (skip); +1 `EDIT_FILE`/`CREATE_FILE_FROM_TEXT` + 1 readback `FIND_FILE` per changed file; retries an empty listing | `/opt/data/state/lessons-push.lock` (`RunLock`, non-blocking, 25 min stale steal) | exit 1 refused (invalid lessons/decisions/health log, no Drive call), 2 local log missing, 3 Drive error, 75 rate limited; quota pre-check exits 0 with `SKIPPED_*`; log `hermes_one/logs/lessons_push.log`; backups `hermes_one/backups/lessons/` (newest 20 per file) |
+| `809a95ac3936` | Daily agent records maintenance | `40 22 * * *` | daily 22:40 | 14:40 / 15:40 | **No-agent script** | `script: records_maintenance.py` (memory, `decisions.jsonl`, `lessons.jsonl`, `health.jsonl`, reference docs) | `local` | 0 (local files only; the 23:50 UTC backup cron pushes afterward) | pre-change backups in `hermes_one/backups/records-maintenance/`; atomic writes preserve line order | exit 0 run complete and logs valid, 1 a JSONL log still invalid (schema error left untouched), 2 usage/I/O; report `hermes_one/reports/maintenance/records_maintenance_<YYYY-MM-DD>.md`; `--dry-run` for manual checks |
 | `8d548e868aab` | Kanban inbox ingestion | `20 * * * *` | hourly at :20 | :20 every hour | Agent + pre-run script | `script: inbox_precheck.py` (wake gate) + skill `drive-kanban-inbox` | `inbox` | 1 (`FIND_FILE` listing) when empty — agent skipped; 3–4 per pending `.md` file when it wakes | `/opt/data/state/inbox-precheck.lock` (pre-run `RunLock`) + per-run `inbox_state.py` lock `/opt/data/state/drive-inbox-state.json` | pre-run non-zero exit → tick recorded failed, agent not spawned; `[CRON_FAILURE]` first line on agent errors; 3-strike quarantine to `rejected/`; log `hermes_one/logs/inbox_precheck.log` + `drive_inbox.log` |
 | `35318e83e806` | Kanban board triage | `5 */2 * * *` | every 2 h at :05 | 22:05 (prev day) / 23:05 … | Agent | skills `kanban-board-triage`, `hermes-kanban-task-management`, `github` | `inbox` | 0 (no Drive prompt; `gh`/git only) | Hermes per-job run guard (non-blocking: a second tick logs `Job '…' already running — skipping`) + fire claim in `jobs.json` | provider errors recorded in `cron/usage_audit.jsonl` + `executions.db`; `cron_incidents` on repeated failures |
 | `bf06eea8ca08` | News for daystart | `0 8 * * 1-5` | weekdays 08:00 | 00:00 / 01:00 | Agent | none (prompt; web search watchlist) | `push,bot-chat:default` | 0 | Hermes per-job run guard | failure delivered to `deliver` target; `failure_streak`/`cron_incidents` |
@@ -30,7 +31,7 @@ paused briefing would have used `:45`. **No two LLM jobs share
 an (hour, minute) slot**, so the provider's `HTTP 429: subscription allows 1
 request at a time` guard is not provoked by simultaneous fires. Script jobs
 (`01:00` pre-flight, `09:00` daily system report, `06:15` daily Drive pull,
-`23:50` daily lessons-log backup) use no LLM requests. A job that overruns into
+`22:40` daily records maintenance, `23:50` daily lessons-log backup) use no LLM requests. A job that overruns into
 the next slot is the only remaining collision source — the per-job run guard
 prevents same-job stacking, and the triage cadence (`*/2`) leaves 115 minutes
 between ticks.
@@ -81,6 +82,16 @@ between ticks.
   the difference is printed as a `NOTE:`). The weekly
   health line (`health_weekly.py`) is run manually until the human reviews the
   numbers once; no cron job is scheduled for it yet.
+- **Records maintenance:** cron `809a95ac3936` (`records_maintenance.py`,
+  daily 22:40 UTC, no agent, `deliver: local`) runs before the 23:50 UTC backup
+  and checks `/opt/data/hermes_one/reference/{decisions,lessons,health}.jsonl`,
+  `/opt/data/memories/{MEMORY,USER}.md`, and the markdown reference docs for
+  schema errors, duplicates, stale entries, and conflicting rules. Clear
+  conflicts are resolved in favor of the newest valid record by updating only
+  the `status` field in place (`superseded` / `retired`) or prefixing duplicate
+  memory entries `[INACTIVE <date>: ...]`; lines are never deleted or reordered.
+  Ambiguous findings are left untouched in
+  `hermes_one/reports/maintenance/records_maintenance_<YYYY-MM-DD>.md`.
 - **Local report ownership:** cron `ea0aeb679760` owns
   `/opt/data/hermes_one/reports/daily/` (`daily_system_<YYYY-MM-DD>.md` +
   `reports/snapshots/<YYYY-MM-DD>.json`); cron `e314bc598be1` owns
