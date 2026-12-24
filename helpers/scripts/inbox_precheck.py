@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -58,7 +59,7 @@ STATE_PATH = Path(os.environ.get("DRIVE_INBOX_STATE", "/opt/data/state/drive-inb
 LOCK_PATH = Path(os.environ.get("INBOX_PRECHECK_LOCK", "/opt/data/state/inbox-precheck.lock"))
 LOCK_STALE_MIN = int(os.environ.get("INBOX_PRECHECK_LOCK_STALE_MIN", "25"))
 LOG_PATH = Path(os.environ.get("INBOX_PRECHECK_LOG", "/opt/data/hermes_one/logs/inbox_precheck.log"))
-KANBAN_DB = os.environ.get("KANBAN_DB_PATH", "/opt/data/kanban.db")
+KANBAN_DB = Path(os.environ.get("KANBAN_DB_PATH", "/opt/data/kanban.db"))
 INBOX_STATE_BIN = os.environ.get(
     "INBOX_STATE_BIN", "/opt/data/skills/productivity/drive-kanban-inbox/scripts/inbox_state.py"
 )
@@ -97,26 +98,22 @@ def save_state(state: dict[str, Any]) -> None:
 
 def kanban_task_exists(key: str) -> bool:
     """True if a non-archived task with this idempotency key already exists."""
-    try:
-        sys.path.insert(0, "/opt/hermes")
-        from hermes_cli.kanban_db import connect_closing  # type: ignore
-    except Exception:
-        return False
-    try:
-        with connect_closing(KANBAN_DB) as conn:
-            row = conn.execute(
-                "SELECT id FROM tasks WHERE idempotency_key = ? AND status != 'archived' LIMIT 1",
-                (key,),
-            ).fetchone()
-            return row is not None
-    except Exception:
-        return False
+    sys.path.insert(0, "/opt/hermes")
+    from hermes_cli.kanban_db_connect import connect_closing  # type: ignore
+
+    with connect_closing(KANBAN_DB) as conn:
+        row = conn.execute(
+            "SELECT id FROM tasks WHERE idempotency_key = ? AND status != 'archived' LIMIT 1",
+            (key,),
+        ).fetchone()
+        return row is not None
 
 
 def create_kanban_card(title: str, body: str, key: str, priority: int) -> Optional[str]:
     try:
         sys.path.insert(0, "/opt/hermes")
-        from hermes_cli.kanban_db import connect_closing, create_task  # type: ignore
+        from hermes_cli.kanban_db import create_task  # type: ignore
+        from hermes_cli.kanban_db_connect import connect_closing  # type: ignore
     except Exception as exc:
         print(f"inbox_precheck: cannot import kanban_db: {redact(str(exc))}")
         return None
@@ -422,7 +419,13 @@ def run_ingest() -> int:
                 continue
 
             # Idempotency: card already created for this Drive file.
-            if kanban_task_exists(key):
+            try:
+                exists = kanban_task_exists(key)
+            except (ImportError, OSError, sqlite3.Error) as exc:
+                stats["errors"] += 1
+                per_file.append(f"{name}: ERROR kanban lookup {redact(str(exc))[:200]}")
+                continue
+            if exists:
                 stats["idem"] += 1
                 per_file.append(f"{name}: idempotent-hit card-exists")
                 ok = _move_confirm(counter, file_id, dated_name(name), INGESTED_ID)

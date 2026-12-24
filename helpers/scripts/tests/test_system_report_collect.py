@@ -11,6 +11,7 @@ import sqlite3
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import types
 
 import pytest
 
@@ -78,11 +79,13 @@ def env(tmp_path, monkeypatch):
         "QUOTA_LOCK_PATH": str(paths["quota_lock"]),
         "QUOTA_EVENT_LOG": str(paths["quota_log"]),
         "SYSTEM_REPORT_TOKEN_BUDGET": "15000000",
+        "SYSTEM_REPORT_HEALTH_SCAN": "0",
     }
     for key, value in env_vars.items():
         monkeypatch.setenv(key, value)
     monkeypatch.delenv("SYSTEM_REPORT_KNOWN_ISSUES", raising=False)
     monkeypatch.delenv("SYSTEM_REPORT_MODE", raising=False)
+    monkeypatch.delenv("SYSTEM_REPORT_HEALTH_SCAN_SCRIPT", raising=False)
     for sub in ("cron", "state", "one", "snapshots", "daily", "weekly", "mirror", "logs", "skills"):
         paths[sub].mkdir(parents=True, exist_ok=True)
     paths["memory"].parent.mkdir(parents=True, exist_ok=True)
@@ -664,3 +667,122 @@ def test_collector_survives_missing_sources(tmp_path, monkeypatch):
     assert snap["_markdown"].count("Visibility Boundary") == 1
     assert snap["quota"]["billable_calls"] == 0
     assert snap["auth"]["present"] is False
+
+
+def _fake_scan_report():
+    return {
+        "checked_at_utc": "2026-12-22T09:00:00+00:00",
+        "scan_errors": {"plugins": "boom"},
+        "tools": {
+            "cli_toolsets": [
+                {"name": "web", "configured": "enabled"},
+                {"name": "kanban", "configured": "disabled"},
+            ],
+            "binaries": [
+                {"name": "rg", "on_path": True, "optional": False},
+                {"name": "cargo", "on_path": False, "optional": False},
+                {"name": "adb", "on_path": False, "optional": True},
+            ],
+            "install_drift_warning": True,
+        },
+        "skills": [
+            {"name": "pre-check", "configured": "enabled"},
+            {"name": "x", "configured": "disabled"},
+        ],
+        "plugins": [
+            {"name": "p1", "status": "enabled"},
+            {"name": "p2", "status": "not enabled"},
+        ],
+        "mcp": [],
+        "scripts": [
+            {"name": "ok.py", "syntax": "ok"},
+            {"name": "bad.py", "syntax": "SyntaxError"},
+        ],
+        "cron": {
+            "jobs": [
+                {"id": "a", "enabled": True, "last_status": "ok"},
+                {"id": "b", "enabled": True, "last_status": "delivery_queued", "queued_delivery_targets": ["push:device"]},
+                {"id": "c", "enabled": False, "last_status": None, "unverified_delivery_targets": ["push:device"]},
+            ],
+            "doctor_findings": True,
+        },
+        "connectors": {
+            "catalog_cache": [{"name": "googledrive", "cached_tools": 105}],
+            "observed_last_24h": [
+                {"name": "googledrive", "calls": 10, "ok": 9, "non_ok": {"PROVIDER_ERROR": 1}}
+            ],
+        },
+        "packages": {"python": [1, 2, 3], "system": [1], "npm_global_overlay": []},
+    }
+
+
+def test_health_scan_in_daily_report(env, monkeypatch):
+    monkeypatch.setenv("SYSTEM_REPORT_HEALTH_SCAN", "1")
+    fake = types.SimpleNamespace(collect_all=_fake_scan_report)
+    monkeypatch.setattr(src, "_health_scan_module", lambda: fake)
+    snap = src.run_daily(DAY, reconcile=False, now=NOW, dry_run=True)
+    hs = snap["health_scan"]
+    assert hs["toolsets_enabled"] == 1
+    assert hs["toolsets_disabled"] == ["kanban"]
+    assert hs["binaries_required"] == 2
+    assert hs["binaries_on_path"] == 1
+    assert hs["binaries_missing"] == ["cargo"]
+    assert hs["binaries_optional_missing"] == ["adb"]
+    assert hs["install_drift_warning"] is True
+    assert hs["skills_enabled"] == 1
+    assert hs["skills_disabled"] == 1
+    assert hs["plugins_enabled"] == 1
+    assert hs["plugins_not_enabled"] == 1
+    assert hs["mcp_servers"] == 0
+    assert hs["scripts_total"] == 2
+    assert hs["script_syntax_failures"] == ["bad.py"]
+    assert hs["cron_jobs"] == 3
+    assert hs["cron_enabled"] == 2
+    assert hs["cron_last_status"] == {"ok": 1, "delivery_queued": 1, "not-run": 1}
+    assert hs["cron_unverified_delivery"] == ["c"]
+    assert hs["cron_queued_delivery"] == ["b"]
+    assert hs["cron_doctor_findings"] is True
+    assert hs["connectors_cached"] == [{"name": "googledrive", "cached_tools": 105}]
+    assert hs["connectors_observed"] == [
+        {"name": "googledrive", "calls": 10, "ok": 9, "non_ok": {"PROVIDER_ERROR": 1}}
+    ]
+    assert hs["packages"] == {"python": 3, "system": 1, "npm_global_overlay": 0}
+    keys = {f["key"] for f in snap["findings"]}
+    assert "health_binaries_missing" in keys
+    assert "health_scan_errors" in keys
+    assert "health_script_syntax" in keys
+    assert "health_cron_doctor" in keys
+    assert "health_install_drift" in keys
+    md = snap["_markdown"]
+    assert "**Health scan** — toolsets 1/2" in md
+    assert "binaries 1/2 on PATH (missing: cargo)" in md
+    assert "skills 1 · plugins 1 enabled/1 off · MCP 0 · scripts 2 (syntax fail 1)" in md
+    assert "unverified delivery: c" in md
+    assert "connectors cached: googledrive 105" in md
+    assert "googledrive 9/10 OK (PROVIDER_ERROR 1)" in md
+    anomalies = snap["anomalies"]
+    assert any("missing binaries: cargo" in a for a in anomalies)
+    assert any("health scan errors" in a for a in anomalies)
+    assert any("script syntax failures" in a for a in anomalies)
+    assert any("cron doctor findings" in a for a in anomalies)
+
+
+def test_health_scan_disabled_by_env(env):
+    snap = src.run_daily(DAY, reconcile=False, now=NOW, dry_run=True)
+    assert snap["health_scan"] == {"disabled": True}
+    assert "**Health scan** — disabled" in snap["_markdown"]
+
+
+def test_health_scan_collect_failure_is_contained(env, monkeypatch):
+    monkeypatch.setenv("SYSTEM_REPORT_HEALTH_SCAN", "1")
+
+    def boom():
+        raise RuntimeError("scanner missing")
+
+    monkeypatch.setattr(src, "_health_scan_module", boom)
+    snap = src.run_daily(DAY, reconcile=False, now=NOW, dry_run=True)
+    assert snap["health_scan"]["error"] == "collector failed"
+    assert any("health_scan" in e for e in snap.get("collector_errors") or [])
+    assert "**Health scan** — collector failed" in snap["_markdown"]
+    keys = {f["key"] for f in snap["findings"]}
+    assert not any(k.startswith("health_") for k in keys)

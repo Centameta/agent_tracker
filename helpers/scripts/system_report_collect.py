@@ -25,7 +25,9 @@ Hard rules
 Env overrides (used by tests, all optional): HERMES_HOME, STATE_DB_PATH, KANBAN_DB_PATH,
 CRON_DIR, SYSTEM_REPORT_STATE_DIR, HERMES_ONE_ROOT, SYSTEM_REPORT_HEARTBEAT,
 SYSTEM_REPORT_KNOWN_ISSUES, SYSTEM_REPORT_LOGS_DIR, AUTH_PATH, CONFIG_PATH, SOUL_PATH,
-MEMORY_PATH, SKILLS_DIR, PULL_DRIVE_TARGET, PULL_DRIVE_STATE, QUOTA_* (via quota_guard).
+MEMORY_PATH, SKILLS_DIR, PULL_DRIVE_TARGET, PULL_DRIVE_STATE, QUOTA_* (via quota_guard),
+SYSTEM_REPORT_HEALTH_SCAN (set ``0`` to skip the embedded hermes_health_scan run) and
+SYSTEM_REPORT_HEALTH_SCAN_SCRIPT (override the scanner path).
 """
 from __future__ import annotations
 
@@ -1045,6 +1047,77 @@ def collect_auth(day: str, now: datetime) -> dict[str, Any]:
     return out
 
 
+def _health_scan_module() -> Any:
+    """Load hermes_health_scan.py (same dir) without importing it at module import time."""
+    import importlib.util
+
+    path = Path(os.environ.get("SYSTEM_REPORT_HEALTH_SCAN_SCRIPT",
+                               str(Path(__file__).resolve().parent / "hermes_health_scan.py")))
+    spec = importlib.util.spec_from_file_location("hermes_health_scan", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"health scan module not found: {path}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def summarize_health_scan(report: dict[str, Any]) -> dict[str, Any]:
+    """Compact the hermes_health_scan.collect_all() report into the snapshot/report shape."""
+    tools = report.get("tools") or {}
+    binaries = tools.get("binaries") or []
+    toolsets = tools.get("cli_toolsets") or []
+    skills = report.get("skills") or []
+    plugins = report.get("plugins") or []
+    scripts = report.get("scripts") or []
+    cron = report.get("cron") or {}
+    jobs = cron.get("jobs") or []
+    connectors = report.get("connectors") or {}
+    packages = report.get("packages") or {}
+    return {
+        "checked_at_utc": report.get("checked_at_utc"),
+        "scan_errors": report.get("scan_errors") or {},
+        "toolsets_total": len(toolsets),
+        "toolsets_enabled": sum(1 for t in toolsets if t.get("configured") == "enabled"),
+        "toolsets_disabled": sorted(t.get("name") for t in toolsets if t.get("configured") != "enabled"),
+        "binaries_required": sum(1 for b in binaries if not b.get("optional")),
+        "binaries_on_path": sum(1 for b in binaries if b.get("on_path") and not b.get("optional")),
+        "binaries_missing": sorted(b.get("name") for b in binaries if not b.get("on_path") and not b.get("optional")),
+        "binaries_optional_missing": sorted(b.get("name") for b in binaries if not b.get("on_path") and b.get("optional")),
+        "install_drift_warning": bool(tools.get("install_drift_warning")),
+        "skills_enabled": sum(1 for s in skills if s.get("configured") == "enabled"),
+        "skills_disabled": sum(1 for s in skills if s.get("configured") == "disabled"),
+        "plugins_enabled": sum(1 for p in plugins if p.get("status") == "enabled"),
+        "plugins_not_enabled": sum(1 for p in plugins if p.get("status") != "enabled"),
+        "mcp_servers": len(report.get("mcp") or []),
+        "scripts_total": len(scripts),
+        "script_syntax_failures": sorted(s.get("name") for s in scripts if s.get("syntax") != "ok"),
+        "cron_jobs": len(jobs),
+        "cron_enabled": sum(1 for j in jobs if j.get("enabled")),
+        "cron_last_status": dict(Counter(str(j.get("last_status") or "not-run") for j in jobs)),
+        "cron_unverified_delivery": sorted(j.get("id") for j in jobs if j.get("unverified_delivery_targets")),
+        "cron_queued_delivery": sorted(j.get("id") for j in jobs if j.get("queued_delivery_targets")),
+        "cron_doctor_findings": bool(cron.get("doctor_findings")),
+        "connectors_cached": [
+            {"name": c.get("name"), "cached_tools": c.get("cached_tools")}
+            for c in (connectors.get("catalog_cache") or [])
+        ],
+        "connectors_observed": connectors.get("observed_last_24h") or [],
+        "packages": {
+            "python": len(packages.get("python") or []),
+            "system": len(packages.get("system") or []),
+            "npm_global_overlay": len(packages.get("npm_global_overlay") or []),
+        },
+    }
+
+
+def collect_health_scan() -> dict[str, Any]:
+    """Run hermes_health_scan.collect_all() in-process and summarize it (local CLI checks only)."""
+    if os.environ.get("SYSTEM_REPORT_HEALTH_SCAN", "1") == "0":
+        return {"disabled": True}
+    report = _health_scan_module().collect_all()
+    return summarize_health_scan(report)
+
+
 def collect_heartbeat(day: str, now: datetime, mode: str) -> dict[str, Any]:
     as_of = min(now, day_end(day)) if mode == "daily" else now
     prev = read_json(heartbeat_path(), {}) or {}
@@ -1262,6 +1335,39 @@ def build_findings(snap: dict[str, Any]) -> list[dict[str, Any]]:
             "heartbeat_gap", "high", f"No successful daily report for {gap:.1f}h",
             f"last_successful_daily_utc={heartbeat.get('last_successful_daily_utc')}",
         ))
+
+    health = snap.get("health_scan") or {}
+    if isinstance(health, dict) and not health.get("disabled") and not health.get("error"):
+        missing = health.get("binaries_missing") or []
+        if missing:
+            more = f" (+{len(missing) - 8} more)" if len(missing) > 8 else ""
+            f.append(_finding(
+                "health_binaries_missing", "high", "Required binaries missing from PATH",
+                ", ".join(missing[:8]) + more,
+            ))
+        scan_errors = health.get("scan_errors") or {}
+        if scan_errors:
+            f.append(_finding(
+                "health_scan_errors", "medium", "Health scan checks failed",
+                ", ".join(f"{k}: {v}" for k, v in sorted(scan_errors.items())[:4]),
+            ))
+        syntax = health.get("script_syntax_failures") or []
+        if syntax:
+            f.append(_finding(
+                "health_script_syntax", "medium", "Cron scripts with syntax errors",
+                ", ".join(syntax[:8]),
+            ))
+        if health.get("cron_doctor_findings"):
+            unverified = health.get("cron_unverified_delivery") or []
+            f.append(_finding(
+                "health_cron_doctor", "medium", "Cron doctor reports findings",
+                "unverified delivery jobs: " + (", ".join(unverified[:6]) or "n/a"),
+            ))
+        if health.get("install_drift_warning"):
+            f.append(_finding(
+                "health_install_drift", "low", "Hermes install drift warning",
+                "`hermes tools list` reported 'install out of sync' — rebuild the install artifact",
+            ))
     return f
 
 
@@ -1420,6 +1526,19 @@ def build_anomalies(snap: dict[str, Any]) -> list[str]:
     live = snap.get("live_quota") or {}
     if live and live.get("utc_day") != snap.get("day") and float(live.get("pct_used") or 0.0) >= QUOTA_WARN_PCT:
         out.append(f"live quota {live.get('pct_used')}% today so far ({live.get('billable_calls')}/{live.get('daily_limit')})")
+    health = snap.get("health_scan") or {}
+    if isinstance(health, dict) and not health.get("disabled") and not health.get("error"):
+        missing = health.get("binaries_missing") or []
+        if missing:
+            out.append(f"missing binaries: {', '.join(missing[:4])}")
+        if health.get("scan_errors"):
+            out.append("health scan errors: " + ", ".join(sorted(health["scan_errors"])))
+        if health.get("script_syntax_failures"):
+            out.append("script syntax failures: " + ", ".join(health["script_syntax_failures"][:3]))
+        if health.get("cron_doctor_findings"):
+            out.append(
+                f"cron doctor findings ({len(health.get('cron_unverified_delivery') or [])} unverified delivery)"
+            )
     return out
 
 
@@ -1460,6 +1579,7 @@ def collect_daily(day: str, *, reconcile: bool = True, now: Optional[datetime] =
         "hashes": _guard("hashes", collect_hashes, {"files": {}}, errors),
         "auth": _guard("auth", lambda: collect_auth(day, now), {"present": False}, errors),
         "heartbeat": _guard("heartbeat", lambda: collect_heartbeat(day, now, "daily"), {}, errors),
+        "health_scan": _guard("health_scan", collect_health_scan, {"error": "collector failed"}, errors),
         "collector_errors": errors,
     }
     snap["_prev_hashes"] = {
@@ -1645,6 +1765,47 @@ def render_daily(snap: dict[str, Any]) -> str:
     lines.append("")
     lines.append(f"**Drift & auth** — {hash_bits} · drive skills {hashes.get('drive_skill_count', 0)}" + (f" · changed: {', '.join(changed_issues)}" if changed_issues else " · changed: none"))
     lines.append(f"- auth: {auth_bits}")
+
+    health = snap.get("health_scan") or {}
+    if isinstance(health, dict) and health:
+        lines.append("")
+        if health.get("error"):
+            lines.append(f"**Health scan** — collector failed: {_short(health.get('error'), 80)}")
+        elif health.get("disabled"):
+            lines.append("**Health scan** — disabled (SYSTEM_REPORT_HEALTH_SCAN=0)")
+        else:
+            missing = health.get("binaries_missing") or []
+            miss_txt = f" (missing: {', '.join(missing)})" if missing else ""
+            lines.append(
+                f"**Health scan** — toolsets {health.get('toolsets_enabled', 0)}/{health.get('toolsets_total', 0)} · "
+                f"binaries {health.get('binaries_on_path', 0)}/{health.get('binaries_required', 0)} on PATH{miss_txt} · "
+                f"skills {health.get('skills_enabled', 0)} · plugins {health.get('plugins_enabled', 0)} enabled/"
+                f"{health.get('plugins_not_enabled', 0)} off · MCP {health.get('mcp_servers', 0)} · "
+                f"scripts {health.get('scripts_total', 0)} (syntax fail "
+                f"{len(health.get('script_syntax_failures') or [])})"
+            )
+            last_status = health.get("cron_last_status") or {}
+            status_txt = " · ".join(f"{k} {v}" for k, v in sorted(last_status.items())) or "n/a"
+            unverified = health.get("cron_unverified_delivery") or []
+            lines.append(
+                f"- cron {health.get('cron_enabled', 0)}/{health.get('cron_jobs', 0)} enabled · "
+                f"doctor {'findings' if health.get('cron_doctor_findings') else 'clean'} · "
+                f"unverified delivery: {', '.join(unverified) or 'none'} · last statuses: {status_txt}"
+            )
+            cached = health.get("connectors_cached") or []
+            cached_txt = ", ".join(f"{c.get('name')} {c.get('cached_tools')}" for c in cached) or "none"
+            bits = []
+            for o in (health.get("connectors_observed") or [])[:3]:
+                non_ok = o.get("non_ok") or {}
+                non_txt = (" (" + ", ".join("%s %s" % (k, v) for k, v in sorted(non_ok.items())) + ")") if non_ok else ""
+                bits.append("%s %s/%s OK%s" % (o.get("name"), o.get("ok"), o.get("calls"), non_txt))
+            pkg = health.get("packages") or {}
+            lines.append(
+                f"- connectors cached: {cached_txt}"
+                + (f" · last 24h: {'; '.join(bits)}" if bits else "")
+                + f" · packages python {pkg.get('python', 0)} / system {pkg.get('system', 0)} / "
+                  f"npm {pkg.get('npm_global_overlay', 0)}"
+            )
 
     counts_i = issues.get("counts") or {}
     lines.append("")

@@ -270,27 +270,35 @@ def summarize(report: dict) -> list[str]:
     return lines
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--json", action="store_true", help="print the full inventory instead of the summary")
-    args = parser.parse_args(argv)
+CHECKS = {
+    "tools": collect_tools, "skills": collect_skills, "plugins": collect_plugins,
+    "mcp": collect_mcp, "scripts": collect_scripts, "cron": collect_cron,
+    "connectors": collect_connectors, "packages": collect_packages,
+}
+
+
+def collect_all() -> dict:
+    """Run every local check and return the inventory report (per-check errors are recorded, never raised)."""
     report: dict = {
         "checked_at_utc": datetime.now(timezone.utc).isoformat(),
         "python_executable": sys.executable,
         "scan_errors": {},
     }
-    checks = {
-        "tools": collect_tools, "skills": collect_skills, "plugins": collect_plugins,
-        "mcp": collect_mcp, "scripts": collect_scripts, "cron": collect_cron,
-        "connectors": collect_connectors, "packages": collect_packages,
-    }
-    for name, check in checks.items():
+    for name, check in CHECKS.items():
         try:
             report[name] = check()
         except ScanError as exc:
             report["scan_errors"][name] = str(exc)
         except (OSError, sqlite3.Error, ValueError, KeyError) as exc:
             report["scan_errors"][name] = type(exc).__name__
+    return report
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--json", action="store_true", help="print the full inventory instead of the summary")
+    args = parser.parse_args(argv)
+    report = collect_all()
     print(json.dumps(report, indent=2) if args.json else "\n".join(summarize(report)))
     return int(bool(report["scan_errors"]))
 
