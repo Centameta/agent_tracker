@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Daily system report now embeds the Hermes health scan: `hermes_health_scan.py` exposes `CHECKS` + `collect_all()`, and `system_report_collect.py` adds `collect_health_scan()`/`summarize_health_scan()` with a **Health scan** report section, missing-binary/scan-error/script-syntax/install-drift findings and anomalies, `SYSTEM_REPORT_HEALTH_SCAN`/`SYSTEM_REPORT_HEALTH_SCAN_SCRIPT` overrides, and offline tests.
 - Lessons-log workflow: `helpers/scripts/lessons_append.py` appends one validated JSONL lesson line and `helpers/scripts/lessons_validate.py` validates the whole log (also the `lessons-validate` pre-commit hook); task/report templates read the log at task start and record the `Lesson logged` line.
 - Decisions-log workflow: `helpers/scripts/decisions_append.py` appends one validated decision line and `helpers/scripts/decisions_validate.py` validates the whole log (also the `decisions-validate` pre-commit hook); task/report templates read `decisions.jsonl` at task start, forbid reversing an `active` decision without a superseding line, and record the `Decision logged` line.
 - Weekly health log: `helpers/scripts/health_weekly.py` computes one line per ISO week from `kanban-reports/` (tasks done, blocked, blocked by 429, reports with a real verification command; unmeasurable values are `null` with the reason in `notes`), `helpers/scripts/health_append.py` appends it, and `helpers/scripts/health_validate.py` validates the whole log (also the `health-validate` pre-commit hook); local `/opt/data/hermes_one/reference/health.jsonl` is the source of truth.
@@ -19,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `inbox_precheck.py` now imports `connect_closing` from `hermes_cli.kanban_db_connect` (with `Path` `KANBAN_DB`) and fails closed when the Kanban lookup fails so Drive files stay pending instead of being treated as new, with offline tests for dispatchable-card creation and lookup failure.
 - Drive cadence reduced (quota budget 1,000 calls/day): cron `f46459e995a7` (`lessons_push.py`) now runs once a day at the end of the day (23:50 UTC) instead of hourly and workers no longer run it per task (the task template keeps lessons/decisions/health logs local until the daily backup); cron `173533a81db1` (`pull_drive.py`) runs daily at 06:15 instead of every 2 h and its folder-map refresh default is now weekly (`PULL_DRIVE_FOLDER_REFRESH_HOURS=168`; new folders are learned from `LIST_CHANGES`); cron `8d548e868aab` (`inbox_precheck.py`) polls the Drive inbox hourly at :20 instead of every 30 min.
 
 ## [0.1.0] - 2026-12-22

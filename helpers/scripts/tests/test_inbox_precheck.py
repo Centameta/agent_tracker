@@ -8,7 +8,9 @@ code 75.
 from __future__ import annotations
 
 import json
+import sqlite3
 import sys
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -147,6 +149,40 @@ def test_valid_file_ingested_with_one_download(isolated, capsys):
     assert created["title"] == "Title here"
     out = capsys.readouterr().out
     assert "found=1 created=1" in out and "errors=0" in out
+
+
+def test_kanban_db_creates_dispatchable_card(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend("/opt/hermes")
+    pytest.importorskip("hermes_cli", reason="requires the Hermes runtime")
+    db_path = tmp_path / "kanban.db"
+    monkeypatch.setattr(inbox_precheck, "KANBAN_DB", db_path)
+    key = "drive-inbox-f1"
+
+    assert not inbox_precheck.kanban_task_exists(key)
+    card_id = inbox_precheck.create_kanban_card("Title here", VALID_MD, key, 0)
+    assert card_id
+    assert inbox_precheck.kanban_task_exists(key)
+
+    with closing(sqlite3.connect(db_path)) as db:
+        assert db.execute(
+            "SELECT assignee, status FROM tasks WHERE id = ?", (card_id,)
+        ).fetchone() == ("default", "ready")
+
+
+def test_kanban_lookup_failure_leaves_file_pending(isolated, monkeypatch, capsys):
+    fake, created = isolated
+    fake.pending_files = [make_file("f1", f"{TODAY}-task.md")]
+
+    def unavailable(key):
+        raise sqlite3.OperationalError("Kanban DB unavailable")
+
+    monkeypatch.setattr(inbox_precheck, "kanban_task_exists", unavailable)
+    inbox_precheck.main(["--ingest"])
+    assert not created
+    assert [op for op, _ in fake.calls] == ["FIND_FILE"]
+    out = capsys.readouterr().out
+    assert "[CRON_FAILURE]" in out
+    assert "ERROR kanban lookup Kanban DB unavailable" in out
 
 
 def test_invalid_file_rejected(isolated, capsys):
