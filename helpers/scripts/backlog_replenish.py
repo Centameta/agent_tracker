@@ -13,9 +13,11 @@ sit idle; this helper turns an idle board into a replenishment pass:
    milestones (``/opt/data/hermes_one/drive/reference/roadmap.md``), recent
    reports (``Hermes/kanban-reports/``), and open PRs/issues via ``gh``.
 3. **Selection** -- build ranked candidates (open PR review/merge, open
-   issues, report follow-ups, roadmap milestones), drop blocked and duplicate
-   candidates, and select the single highest-priority unblocked single-session
-   task.
+   issues, actionable report follow-ups from ``Found, not fixed``, roadmap
+   milestones), drop blocked and duplicate candidates, and select the single
+   highest-priority unblocked single-session task. PR candidates whose diff
+   touches ``helpers/scripts/``, ``cron/`` or live config are review-only
+   (merging needs explicit user approval under the standing merge policy).
 4. **Draft** -- render the card body strictly from
    ``helpers/templates/task-inbox.md`` and validate it with the shared
    task-inbox parser before anything is queued.
@@ -154,6 +156,30 @@ _CREDENTIAL_RE = re.compile(
     r")\b"
 )
 _PREFLIGHT_FAIL_RE = re.compile(r"(?i)\bOverall(?:\s+Status)?\b[^\n]*?\bFAIL\b")
+
+# Report sections whose bullets are follow-up findings vs. narrative status.
+_REPORT_ACTIONABLE_SECTIONS = ("found, not fixed",)
+_REPORT_NARRATIVE_RE = re.compile(
+    r"(?i)^("
+    r"hotspots?(?:\s+touched)?\b|branch name\b|release decision\b|drive upload\b|"
+    r"running container\b|the drive copy\b|helper default path\b|changed\b|"
+    r"verified\b|not tested\b|remaining\b|risks?\b|acceptance criteria\b|"
+    r"verification\b|verify\b|follow[- ]up drafts?\b"
+    r")"
+)
+_REPORT_ACTIONABLE_RE = re.compile(
+    r"(?i)\b("
+    r"lack|lacks|lacking|missing|stale|broken|crash(?:es|ed)?|vulnerab\w*|"
+    r"outdated|duplicate|cleanup|clean up|remove|removing|fix|update|upgrade|"
+    r"add|wire|document|no longer|still says|gap|regression|fails?|failing|"
+    r"error|bug|drift|mismatch|inconsistent|left untouched|left as-is"
+    r")\b"
+)
+
+# Standing merge policy: diffs touching the live cron tree or live config need
+# explicit user approval before merge.
+_MERGE_APPROVAL_PREFIXES = ("helpers/scripts/", "cron/", "helpers/config/")
+_MERGE_APPROVAL_FILES = {".pre-commit-config.yaml", "helpers/tools/wrappers.json"}
 
 # --------------------------------------------------------------------------- utils
 
@@ -376,8 +402,24 @@ def parse_roadmap(path: Path) -> list[dict[str, Any]]:
     return milestones
 
 
+def report_item_actionable(text: str) -> bool:
+    """True only for actionable findings, never status/narrative bullets.
+
+    Report ``Risks / Hotspots / Remaining`` bullets describe what was already
+    done (hotspots touched, branch naming, release decisions); only the
+    ``Found, not fixed`` section carries gaps, and even there narrative
+    status lines are dropped.
+    """
+    s = " ".join(str(text or "").split())
+    if len(s) < 12:
+        return False
+    if _REPORT_NARRATIVE_RE.search(s):
+        return False
+    return bool(_REPORT_ACTIONABLE_RE.search(s))
+
+
 def parse_reports(reports_dir: Path, max_folders: int = REPORT_FOLDERS) -> list[dict[str, Any]]:
-    """Collect follow-up bullets from the newest kanban-reports date folders."""
+    """Collect actionable ``Found, not fixed`` bullets from recent report folders."""
     root = Path(reports_dir)
     if not root.is_dir():
         return []
@@ -396,8 +438,7 @@ def parse_reports(reports_dir: Path, max_folders: int = REPORT_FOLDERS) -> list[
             if m_repo:
                 repo = Path(m_repo.group(1).strip()).name
             for heading, body in _sections(text):
-                low = heading.lower()
-                if low not in ("found, not fixed", "risks / hotspots / remaining", "remaining / risks"):
+                if heading.strip().lower() not in _REPORT_ACTIONABLE_SECTIONS:
                     continue
                 for raw in body:
                     line = raw.strip()
@@ -405,6 +446,8 @@ def parse_reports(reports_dir: Path, max_folders: int = REPORT_FOLDERS) -> list[
                         continue
                     item = line[2:].strip()
                     if not item or item.lower() in ("none", "n/a", "no items"):
+                        continue
+                    if not report_item_actionable(item):
                         continue
                     items.append(
                         {
@@ -471,6 +514,18 @@ def gh_call(args: list[str], runner: Optional[Callable[[list[str]], Any]] = None
     return json.loads(proc.stdout or "[]")
 
 
+def requires_merge_approval(path: str) -> bool:
+    """True when a PR path is under the user-approval merge policy."""
+    p = str(path or "").strip()
+    if p.startswith("./"):
+        p = p[2:]
+    if not p:
+        return False
+    if p in _MERGE_APPROVAL_FILES:
+        return True
+    return any(p == pref.rstrip("/") or p.startswith(pref) for pref in _MERGE_APPROVAL_PREFIXES)
+
+
 def collect_open_prs(
     repos: Iterable[str], org: str = ORG, gh_runner: Optional[Callable[[list[str]], Any]] = None
 ) -> list[dict[str, Any]]:
@@ -479,7 +534,7 @@ def collect_open_prs(
         data = gh_call(
             [
                 "pr", "list", "-R", f"{org}/{repo}", "--state", "open", "--limit", "20",
-                "--json", "number,title,headRefName,isDraft,reviewDecision,mergeable,statusCheckRollup",
+                "--json", "number,title,headRefName,isDraft,reviewDecision,mergeable,statusCheckRollup,files",
             ],
             gh_runner,
         )
@@ -492,6 +547,12 @@ def collect_open_prs(
                 for c in checks
                 if isinstance(c, dict)
             )
+            files: list[str] = []
+            for entry in pr.get("files") or []:
+                path = entry.get("path") if isinstance(entry, dict) else entry
+                if path:
+                    files.append(str(path))
+            approval_paths = sorted({f for f in files if requires_merge_approval(f)})
             out.append(
                 {
                     "repo": repo,
@@ -501,6 +562,8 @@ def collect_open_prs(
                     "review": pr.get("reviewDecision") or "",
                     "mergeable": pr.get("mergeable") or "",
                     "failing_checks": failing,
+                    "files": files,
+                    "approval_paths": approval_paths,
                 }
             )
     return out
@@ -714,6 +777,39 @@ def build_candidates(signals: dict[str, Any]) -> list[dict[str, Any]]:
         num = pr["number"]
         review = pr.get("review") or "no review yet"
         checks = "local checks still required" if not pr.get("failing_checks") else "a check is currently red"
+        approval_paths = [str(p) for p in (pr.get("approval_paths") or [])]
+        if approval_paths:
+            listed = ", ".join(f"`{p}`" for p in approval_paths[:4])
+            if len(approval_paths) > 4:
+                listed += f" (+{len(approval_paths) - 4} more)"
+            out.append(
+                candidate(
+                    source="pr",
+                    source_id=f"{repo}#{num}",
+                    title=f"Review PR #{num} in {repo} (user approval before merge): {_short(pr['title'], 56)}",
+                    repo=repo,
+                    priority="high",
+                    description=(
+                        f"PR #{num} ({pr.get('head') or 'branch'}) is open in {ORG}/{repo} "
+                        f"with {review}: \"{pr['title']}\". Review the diff and run the repo's "
+                        f"local checks on HEAD. The diff touches live paths ({listed}) that "
+                        "need explicit user approval before merge under the standing merge "
+                        "policy: post the review verdict and request approval instead of merging."
+                    ),
+                    acceptance_criteria=[
+                        f"Read the full diff of {ORG}/{repo} PR #{num} and confirm it matches its card",
+                        "Run the repo's local checks on HEAD and record exact pass/fail counts",
+                        f"Do not merge PR #{num} in this task: the diff touches live paths ({listed}); post the review verdict and request user approval before merge",
+                    ],
+                    out_of_scope=[
+                        f"Do not merge PR #{num} without explicit user approval (touches {listed})",
+                        f"Do not modify repos other than {repo}",
+                    ],
+                    idempotency_key=f"replenish-pr-{slugify(repo)}-{num}",
+                    score=100,
+                )
+            )
+            continue
         out.append(
             candidate(
                 source="pr",
@@ -729,10 +825,11 @@ def build_candidates(signals: dict[str, Any]) -> list[dict[str, Any]]:
                 acceptance_criteria=[
                     f"Read the full diff of {ORG}/{repo} PR #{num} and confirm it matches its card",
                     "Run the repo's local checks on HEAD and record exact pass/fail counts",
-                    f"Merge PR #{num} with the repo's merge method and verify the change on origin/main",
+                    f"Merge PR #{num} with the repo's merge method and verify the change on origin/main — only after confirming the diff does not touch helpers/scripts/, cron/, or live config; if it does, stop and request user approval instead",
                 ],
                 out_of_scope=[
                     "Do not merge over a red local check",
+                    "Do not merge without user approval if the diff touches helpers/scripts/, cron/, or live config",
                     f"Do not modify repos other than {repo}",
                 ],
                 idempotency_key=f"replenish-pr-{slugify(repo)}-{num}",
@@ -1071,6 +1168,18 @@ def _prune_days(days: dict[str, Any], today: str) -> dict[str, int]:
 # --------------------------------------------------------------------------- sweep
 
 
+def _record_pass(
+    state_path: Path, state: dict[str, Any], ts: int, summary: dict[str, Any]
+) -> None:
+    """Persist the sweep timestamp for any idle apply pass (even without a queue)."""
+    state["last_run_ts"] = ts
+    state["last_pass_ts"] = ts
+    try:
+        atomic_write_json(Path(state_path), state)
+    except OSError as exc:
+        summary["state_error"] = redact(str(exc))
+
+
 def run_sweep(
     *,
     db_path: Path = KANBAN_DB,
@@ -1117,6 +1226,28 @@ def run_sweep(
         log_line(log_path, summary)
         return summary
 
+    # Loop guards run before any signal collection: cooldown, min sweep
+    # interval and daily cap must cost zero gh calls.
+    state = load_state(Path(state_path))
+    last_pass = state.get("last_pass_ts")
+    if min_interval_s > 0 and last_pass and ts - int(last_pass) < min_interval_s:
+        summary["action"] = "cooldown"
+        summary["reason"] = f"min_interval:{min_interval_s}s"
+        log_line(log_path, summary)
+        return summary
+    last_queued = state.get("last_queued_ts")
+    if cooldown_s > 0 and last_queued and ts - int(last_queued) < cooldown_s:
+        summary["action"] = "cooldown"
+        summary["reason"] = f"cooldown:{cooldown_s}s"
+        log_line(log_path, summary)
+        return summary
+    queued_today = _prune_days(state.get("queued_by_day") or {}, today).get(today, 0)
+    if max_per_day > 0 and queued_today >= max_per_day:
+        summary["action"] = "daily_cap"
+        summary["reason"] = f"max_per_day:{max_per_day}"
+        log_line(log_path, summary)
+        return summary
+
     signals = collect_signals(
         roadmap_path=Path(roadmap_path),
         repo_roadmap_path=Path(repo_roadmap_path),
@@ -1142,26 +1273,8 @@ def run_sweep(
     if blockers:
         summary["action"] = "blocked"
         summary["reason"] = ",".join(blockers)
-        log_line(log_path, summary)
-        return summary
-
-    state = load_state(Path(state_path))
-    last_pass = state.get("last_pass_ts")
-    if min_interval_s > 0 and last_pass and ts - int(last_pass) < min_interval_s:
-        summary["action"] = "cooldown"
-        summary["reason"] = f"min_interval:{min_interval_s}s"
-        log_line(log_path, summary)
-        return summary
-    last_queued = state.get("last_queued_ts")
-    if cooldown_s > 0 and last_queued and ts - int(last_queued) < cooldown_s:
-        summary["action"] = "cooldown"
-        summary["reason"] = f"cooldown:{cooldown_s}s"
-        log_line(log_path, summary)
-        return summary
-    queued_today = _prune_days(state.get("queued_by_day") or {}, today).get(today, 0)
-    if max_per_day > 0 and queued_today >= max_per_day:
-        summary["action"] = "daily_cap"
-        summary["reason"] = f"max_per_day:{max_per_day}"
+        if apply:
+            _record_pass(Path(state_path), state, ts, summary)
         log_line(log_path, summary)
         return summary
 
@@ -1181,6 +1294,8 @@ def run_sweep(
     if not eligible:
         summary["action"] = "no_candidate"
         summary["reason"] = "all_candidates_deduped_or_blocked"
+        if apply:
+            _record_pass(Path(state_path), state, ts, summary)
         log_line(log_path, summary)
         return summary
 
@@ -1196,6 +1311,8 @@ def run_sweep(
             "source": chosen["source"],
             "idempotency_key": chosen["idempotency_key"],
         }
+        if apply:
+            _record_pass(Path(state_path), state, ts, summary)
         log_line(log_path, summary)
         return summary
 
@@ -1222,6 +1339,7 @@ def run_sweep(
     except Exception as exc:
         summary["action"] = "queue_failed"
         summary["reason"] = redact(str(exc))
+        _record_pass(Path(state_path), state, ts, summary)
         log_line(log_path, summary)
         return summary
 
@@ -1390,6 +1508,7 @@ def self_test() -> int:
         check("idle detection on empty board", dry["idle"] is True and dry["action"] == "would_queue", json.dumps(dry))
         check("selects highest-priority candidate", (dry.get("candidate") or {}).get("source") == "pr", json.dumps(dry.get("candidate")))
         check("rendered body validates", not validate_task_body(dry.get("body") or ""), "; ".join(validate_task_body(dry.get("body") or "")))
+        check("PR body carries merge-approval gate", "user approval" in (dry.get("body") or ""))
         check("dry-run leaves board untouched", read_board(db)["counts"] == {}, str(read_board(db)["counts"]))
 
         # 2) apply queues exactly one valid ready card
@@ -1440,6 +1559,11 @@ def self_test() -> int:
         )
         blocked = run_sweep(now=3004, apply=True, **kwargs_no_pr)
         check("preflight FAIL blocks replenishment", blocked["action"] == "blocked" and "preflight_fail" in blocked["blockers"], json.dumps(blocked))
+        check(
+            "blocked pass records last_pass_ts",
+            json.loads(state.read_text(encoding="utf-8")).get("last_pass_ts") == 3004,
+            state.read_text(encoding="utf-8"),
+        )
 
         # 6) running card means not idle
         conn = sqlite3.connect(str(db))

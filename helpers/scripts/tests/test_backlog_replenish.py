@@ -427,6 +427,242 @@ def test_cooldown_interval_and_daily_cap_prevent_loops(tmp_path: Path) -> None:
     assert len(br.read_board(db)["tasks"]) == 0
 
 
+def test_loop_guards_skip_signal_collection(tmp_path: Path) -> None:
+    """Cooldown, min-interval and daily cap must make zero gh calls."""
+    db = _make_db(tmp_path)
+    fx = _fixtures(tmp_path)
+    state = tmp_path / "state.json"
+
+    def counting_runner(prs=None):
+        calls: list[list[str]] = []
+
+        def runner(args: list[str]):
+            calls.append(list(args))
+            return _gh_runner(prs)(args)
+
+        return calls, runner
+
+    cases = [
+        ("min_interval", {"last_pass_ts": 1000, "queued_by_day": {}}, 1100, 300, 0, 10, "min_interval:300s"),
+        ("cooldown", {"last_queued_ts": 1000, "last_pass_ts": 1000, "queued_by_day": {}}, 1100, 0, 1800, 10, "cooldown:1800s"),
+        ("daily_cap", {"queued_by_day": {"1970-01-01": 2}}, 1000, 0, 0, 2, "max_per_day:2"),
+    ]
+    for name, saved, now, min_iv, cd, cap, reason in cases:
+        state.write_text(json.dumps(saved), encoding="utf-8")
+        calls, runner = counting_runner(PR_FIXTURE)
+        summary = br.run_sweep(
+            now=now,
+            apply=True,
+            **_sweep_kwargs(
+                tmp_path, db, fx, gh_runner=runner, min_interval_s=min_iv, cooldown_s=cd, max_per_day=cap
+            ),
+        )
+        expected_action = "daily_cap" if name == "daily_cap" else "cooldown"
+        assert summary["action"] == expected_action, (name, summary)
+        assert summary["reason"] == reason, (name, summary)
+        assert calls == [], f"{name}: gh called {len(calls)} times"
+        assert len(br.read_board(db)["tasks"]) == 0
+
+
+def test_no_candidate_pass_records_last_pass_and_throttles_next_tick(tmp_path: Path) -> None:
+    db = _make_db(tmp_path)
+    empty = tmp_path / "empty"
+    (empty / "reports").mkdir(parents=True)
+    (empty / "pending").mkdir()
+    roadmap = empty / "roadmap.md"
+    roadmap.write_text("# Roadmap\n\n## Notes\nNo milestones yet.\n", encoding="utf-8")
+    fx = {
+        "roadmap_path": roadmap,
+        "repo_roadmap_path": empty / "none.md",
+        "reports_dir": empty / "reports",
+        "pending_dir": empty / "pending",
+        "template_path": br.TEMPLATE_PATH,
+        "workspace": Path("/workspace"),
+    }
+    state = tmp_path / "state.json"
+    calls: list[list[str]] = []
+
+    def runner(args: list[str]):
+        calls.append(list(args))
+        return []
+
+    kwargs = _sweep_kwargs(tmp_path, db, fx, gh_runner=runner, state_path=state, min_interval_s=300)
+    first = br.run_sweep(now=1000, apply=True, **kwargs)
+    assert first["action"] == "no_candidate", first
+    assert calls, "first pass should collect signals"
+    saved = json.loads(state.read_text(encoding="utf-8"))
+    assert saved["last_pass_ts"] == 1000
+    assert saved["last_queued_ts"] is None
+
+    calls.clear()
+    second = br.run_sweep(now=1060, apply=True, **kwargs)
+    assert second["action"] == "cooldown" and second["reason"] == "min_interval:300s"
+    assert calls == [], f"throttled tick made {len(calls)} gh calls"
+
+    # After the interval window, a new pass collects signals again.
+    third = br.run_sweep(now=1301, apply=True, **kwargs)
+    assert third["action"] == "no_candidate"
+    assert calls, "post-interval pass should collect signals"
+
+
+def test_blocked_pass_records_last_pass_and_throttles_next_tick(tmp_path: Path) -> None:
+    db = _make_db(tmp_path)
+    fx = _fixtures(tmp_path, preflight="FAIL")
+    state = tmp_path / "state.json"
+    calls: list[list[str]] = []
+
+    def runner(args: list[str]):
+        calls.append(list(args))
+        return []
+
+    kwargs = _sweep_kwargs(tmp_path, db, fx, gh_runner=runner, state_path=state, min_interval_s=300)
+    blocked = br.run_sweep(now=1000, apply=True, **kwargs)
+    assert blocked["action"] == "blocked"
+    assert json.loads(state.read_text(encoding="utf-8"))["last_pass_ts"] == 1000
+
+    calls.clear()
+    again = br.run_sweep(now=1100, apply=True, **kwargs)
+    assert again["action"] == "cooldown" and again["reason"] == "min_interval:300s"
+    assert calls == [], f"throttled tick made {len(calls)} gh calls"
+
+
+def test_report_narrative_bullets_are_never_candidates(tmp_path: Path) -> None:
+    db = _make_db(tmp_path)
+    fx = _fixtures(tmp_path)
+    report = fx["reports_dir"] / "2026-12-22" / "tasks" / "t_demo.md"
+    report.write_text(
+        "# t_demo\n- **Repo:** `/workspace/nixy-edge`\n\n"
+        "## Risks / Hotspots / Remaining\n"
+        "- Hotspots touched: `Cargo.toml`, `Cargo.lock` (minimal additions), `README.md`; no open PRs currently overlap them. Re-check open PRs before merge.\n"
+        "- Branch name `task/nixy-edge-circuit-core` follows the explicit branch named in the task body.\n"
+        "- Release decision: minor at next release; `[Unreleased]` changelog entry added, no version bump or tag.\n"
+        "- Running container already has `ctx7`/`nix` in `/opt/data/.local`; host image rebuild still needed.\n\n"
+        "## Found, not fixed\n"
+        "- Playground page lacks an offline fallback note\n"
+        "- Verified against the local mirror; no action needed here.\n"
+        "- GitHub reports 1 high Dependabot vulnerability on the default branch; out of scope for this task.\n",
+        encoding="utf-8",
+    )
+    items = br.parse_reports(fx["reports_dir"])
+    texts = [i["item"] for i in items]
+    assert "Playground page lacks an offline fallback note" in texts
+    assert any("Dependabot vulnerability" in t for t in texts)
+    assert not any("Hotspots touched" in t or "Branch name" in t or "Release decision" in t for t in texts)
+    assert not any("no action needed" in t for t in texts)
+    assert len(items) == 2
+
+    signals = br.collect_signals(
+        **_signals_paths(fx), repos=("agent_tracker", "nixy-edge", "centameta.com"), use_github=False
+    )
+    report_cands = [c for c in br.build_candidates(signals) if c["source"] == "report"]
+    titles = [c["title"] for c in report_cands]
+    assert len(report_cands) == 2
+    assert not any(
+        junk in t for t in titles for junk in ("Hotspots touched", "Branch name", "Release decision")
+    )
+
+    summary = br.run_sweep(now=1000, apply=True, **_sweep_kwargs(tmp_path, db, fx))
+    assert summary["action"] == "queued"
+    assert "Follow up:" in summary["candidate"]["title"]
+    assert "Hotspots" not in summary["candidate"]["title"]
+
+
+# --------------------------------------------------------------------------- PR merge-approval gate
+
+
+@pytest.mark.parametrize(
+    "path,expected",
+    [
+        ("helpers/scripts/task_close_check.py", True),
+        ("helpers/scripts/README.md", True),
+        ("cron/jobs.json", True),
+        ("helpers/config/schedules.md", True),
+        (".pre-commit-config.yaml", True),
+        ("./helpers/scripts/backlog_replenish.py", True),
+        ("docs/INDEX.md", False),
+        ("CHANGELOG.md", False),
+        ("helpers/templates/task-inbox.md", False),
+        ("", False),
+    ],
+)
+def test_requires_merge_approval_paths(path: str, expected: bool) -> None:
+    assert br.requires_merge_approval(path) is expected
+
+
+def test_pr_touching_live_paths_is_approval_gated(tmp_path: Path) -> None:
+    db = _make_db(tmp_path)
+    fx = _fixtures(tmp_path)
+    prs = [
+        {
+            "number": 82,
+            "title": "Add task-close validation hook",
+            "headRefName": "task/task-close-check",
+            "isDraft": False,
+            "reviewDecision": "",
+            "mergeable": "MERGEABLE",
+            "statusCheckRollup": [],
+            "files": [
+                {"path": "helpers/scripts/task_close_check.py"},
+                {"path": ".pre-commit-config.yaml"},
+                {"path": "docs/INDEX.md"},
+            ],
+        }
+    ]
+    summary = br.run_sweep(now=1000, apply=False, **_sweep_kwargs(tmp_path, db, fx, gh_runner=_gh_runner(prs)))
+    assert summary["action"] == "would_queue"
+    cand = summary["candidate"]
+    assert cand["source"] == "pr"
+    assert "user approval before merge" in cand["title"]
+    body = summary["body"]
+    assert br.validate_task_body(body) == []
+    assert "Do not merge PR #82 in this task" in body
+    assert "helpers/scripts/task_close_check.py" in body
+    assert ".pre-commit-config.yaml" in body
+    assert "Do not merge PR #82 without explicit user approval" in body
+    # No acceptance line unconditionally instructs a merge.
+    assert "- [ ] Merge PR #82" not in body
+    assert "Merge PR #82 with the repo's merge method" not in body
+
+
+def test_pr_without_live_paths_renders_conditional_merge_gate(tmp_path: Path) -> None:
+    db = _make_db(tmp_path)
+    fx = _fixtures(tmp_path)
+    prs = [
+        {
+            "number": 83,
+            "title": "Document release checklist",
+            "headRefName": "task/release-docs",
+            "isDraft": False,
+            "reviewDecision": "",
+            "mergeable": "MERGEABLE",
+            "statusCheckRollup": [],
+            "files": [{"path": "docs/RELEASE_PROTOCOL.md"}],
+        }
+    ]
+    summary = br.run_sweep(now=1000, apply=False, **_sweep_kwargs(tmp_path, db, fx, gh_runner=_gh_runner(prs)))
+    body = summary["body"]
+    assert summary["candidate"]["title"].startswith("Review and merge PR #83 in agent_tracker")
+    assert br.validate_task_body(body) == []
+    assert "only after confirming the diff does not touch helpers/scripts/, cron/, or live config" in body
+    assert "Do not merge without user approval if the diff touches helpers/scripts/, cron/, or live config" in body
+
+
+def test_collect_open_prs_records_files_and_approval_paths(tmp_path: Path) -> None:
+    prs = [
+        {
+            "number": 84,
+            "title": "Live config change",
+            "headRefName": "task/live",
+            "isDraft": False,
+            "statusCheckRollup": [],
+            "files": [{"path": "cron/jobs.json"}, {"path": "docs/INDEX.md"}],
+        }
+    ]
+    collected = br.collect_open_prs(("agent_tracker",), org="Centameta", gh_runner=_gh_runner(prs))
+    assert collected[0]["files"] == ["cron/jobs.json", "docs/INDEX.md"]
+    assert collected[0]["approval_paths"] == ["cron/jobs.json"]
+
+
 # --------------------------------------------------------------------------- queue once / no duplicate
 
 
