@@ -6,7 +6,9 @@
 > workflows run.
 >
 > **Generated:** 2026-12-22 (UTC) by Kanban task `t_43ca7ffe` on branch
-> `task/generate-master-index`. **No secrets, tokens, or credential values are
+> `task/generate-master-index`; **refreshed 2026-12-24 (UTC)** by task
+> `t_8120cacc` on branch `task/t_8120cacc-fix-backup-cron-and-index`.
+> **No secrets, tokens, or credential values are
 > recorded here** — only paths, names, and non-secret configuration.
 >
 > **Source of truth:** when this file and a live system disagree, trust the live
@@ -53,8 +55,10 @@ Google Drive (hosted connector `googledrive`, OAuth via Nous Portal)
 
 ## 2. Local repositories
 
-All four target repos are clean at generation time and push to
-`https://github.com/Centameta/<repo>.git`. `gh` is already authenticated as
+All four target repos track `main` and push to
+`https://github.com/Centameta/<repo>.git`. At refresh time `agent_tracker` had
+uncommitted WIP in `helpers/scripts/` left untouched (see §9); the other three
+were clean. `gh` is already authenticated as
 `ilhangrn` via `/opt/data/.config/gh/hosts.yml` — do **not** export `GH_TOKEN`
 per call.
 
@@ -64,8 +68,8 @@ per call.
 | --- | --- |
 | Path | `/workspace/agent_tracker` |
 | Remote | `https://github.com/Centameta/agent_tracker.git` |
-| Branch / HEAD at generation | `main` @ `c2d82ba` (2026-12-21) |
-| Size | ~3.5 MB |
+| Branch / HEAD at refresh | `main` @ `3012d8a` (origin/main, 2026-12-23) |
+| Size | ~6.1 MB |
 | Role | Source of the Hermes helper scripts (cron entries point here via the `/opt/data/scripts` symlink), Git-backed agent control plane, platform roadmap/architecture docs, container Dockerfile, and this index. |
 
 Key directories:
@@ -73,7 +77,7 @@ Key directories:
 | Path | Contents |
 | --- | --- |
 | `helpers/scripts/` | Canonical cron/helper scripts (see §2.1.1). `/opt/data/scripts` is a directory symlink to this folder. |
-| `helpers/scripts/tests/` | Pytest suite for the helpers (14 test modules). |
+| `helpers/scripts/tests/` | Pytest suite for the helpers (27 test modules, 381 tests). |
 | `helpers/config/schedules.md` | Snapshot of cron schedules, quota guard, script-resolution rules, operator checklist. |
 | `helpers/connectors/` | Connector inventory + required scopes (no tokens). |
 | `helpers/mcp/` | MCP manifest — empty (`mcpServers: {}`); hosted connectors are separate. |
@@ -91,13 +95,13 @@ Key directories:
 Build / verify commands (run from `/workspace/agent_tracker`):
 
 ```bash
-python3 -m pytest helpers/scripts/tests -q                 # 191 passed at generation (~72 s)
+pytest helpers/scripts/tests -q                            # 381 passed at refresh (~79 s; /usr/local/bin/pytest)
 python3 agent-control-plane/scripts/validate_repo.py --root agent-control-plane
 pre-commit run --all-files
 shellcheck -x helpers/scripts/*.sh
 shfmt -d -i 4 helpers/scripts/*.sh
 actionlint
-bash docker/agent-dev/verify-tools.sh                      # all 22 documented tools verified
+bash docker/agent-dev/verify-tools.sh                      # All 29 tools verified (2026-12-24)
 ```
 
 #### 2.1.1 Helper scripts (`helpers/scripts/`)
@@ -125,6 +129,15 @@ bash docker/agent-dev/verify-tools.sh                      # all 22 documented t
 | `rotate_logs.py` | `python3` | Size-based rotation (2 MB × 5 gzip) of helper logs. |
 | `install_hooks.sh` | `bash` | Installs offline pre-commit hooks in a target repo. |
 | `drive_inbox.py` | `python3` | Legacy no-agent inbox ingestion; no cron job references it now. |
+| `lessons_push.py` | `/opt/hermes/.venv/bin/python` | Cron `f46459e995a7` (23:50 UTC): validates all three local JSONL logs, pushes changed md5s to Drive `Hermes/reference/`, keeps the newest 20 timestamped backups; local is the source of truth (never pulls Drive over local). `--dry-run` validates/compares only. |
+| `lessons_validate.py` / `lessons_append.py` | `python3` | Whole-file validator (exit 0/1/2) and validated append helper for `/opt/data/hermes_one/reference/lessons.jsonl`; `lessons-validate` pre-commit hook. |
+| `decisions_validate.py` / `decisions_append.py` | `python3` | Whole-file validator and validated append helper for `/opt/data/hermes_one/reference/decisions.jsonl`; `decisions-validate` pre-commit hook. |
+| `health_validate.py` / `health_append.py` | `python3` | Whole-file validator and validated append helper for `/opt/data/hermes_one/reference/health.jsonl`; `health-validate` pre-commit hook. |
+| `health_weekly.py` | `python3` | Computes one ISO-week health line from `/opt/data/hermes_one/drive/kanban-reports` and appends it to `health.jsonl`; `--dry-run`, `--force`, `--json`. |
+| `hermes_health_scan.py` | `python3` | On-demand container inventory (toolsets, skills, plugins, MCP, scripts, cron, connector ledger, packages); `--json`; exit 1 when a check cannot complete. |
+| `provider_429_report.py` | `python3` | Per-hour, per-provider HTTP 429 report from `/opt/data/logs/errors.log`. |
+| `install-agent-tools.sh` | `bash` | Pinned, idempotent installer/check for `ctx7` 0.13.6 and `nix-portable` v012 (Nix 2.20.6) plus nix wrappers; `--check`, `--prefix DIR`. |
+| `report_facts.sh` | `bash` | Deterministic repo/board/cron fact sheet (read-only). |
 | `_archive/check_drive_access.py` | `python3` | Archived Drive health probe (deprecated 2026-12-21). |
 
 ### 2.2 `nixy-edge` — Rust-first edge/fleet product
@@ -133,9 +146,9 @@ bash docker/agent-dev/verify-tools.sh                      # all 22 documented t
 | --- | --- |
 | Path | `/workspace/nixy-edge` |
 | Remote | `https://github.com/Centameta/nixy-edge.git` |
-| Checked-out branch at generation | `task/nixy-edge-circuit-core` @ `4c4a758d` (`main` @ `bdcdf0b0`; remote also has `task/nixy-edge-circuit-core`) |
+| Branch / HEAD at refresh | `main` @ `fdd0887e` (2026-12-23; `docs(playground): freeze session.jsonl schema and add reference fixture (#15)`) |
 | Toolchain | Rust `1.98.1` (`rust-toolchain.toml`), edition 2024, workspace version `0.2.0`, targets `thumbv7em-none-eabi`, `thumbv7em-none-eabihf`, `thumbv7m-none-eabi`, `wasm32-unknown-unknown` |
-| Size | ~9.7 GB (includes `target/`) |
+| Size | ~20 GB (includes `target/`) |
 
 Layout (`Cargo.toml` members):
 
@@ -153,8 +166,8 @@ Layout (`Cargo.toml` members):
 - `bench/` — Zenoh configs and `check.sh`, `check-config.sh`, `check-controller.sh`, `check-readiness.sh`
 - `hosts/` — `rpi/`, `ubuntu/` deployment definitions
 - `third_party/labwired/` — in-tree LabWired subtree (separate Cargo workspace, excluded from root workspace)
-- `docs/` — `architecture.md`, `decisions.md`, `deployment-profiles.md`, `development.md`
-- `flake.nix` — Nix dev environment (nix is **not** installed in the container; use rustup toolchain + Trunk)
+- `docs/` — `architecture.md`, `decisions.md`, `deployment-profiles.md`, `development.md`, `playground.md` (LabWired-first browser prototype), `playground-engine-spike.md`, `playground-session.md`
+- `flake.nix` — Nix dev environment (Nix **is** installed via nix-portable v012 / Nix `2.20.6` at `/opt/data/.local/bin/nix`; `ci_local.sh` still runs plain `cargo`/`trunk` without nix)
 
 Build / test commands (mirror of `.github/workflows/ci.yml`, also in `docs/development.md`):
 
@@ -177,13 +190,22 @@ bash bench/check-controller.sh
 
 Local CI wrapper: `bash /workspace/agent_tracker/helpers/scripts/ci_local.sh --repo /workspace/nixy-edge --keep-going`.
 
+Showcase references: [`docs/playground.md`](https://github.com/Centameta/nixy-edge/blob/main/docs/playground.md)
+(repo path `/workspace/nixy-edge/docs/playground.md`) and the design doc Drive
+`Hermes/reference/2026-12-23-centameta-2x3-browser-showcase-design.md`
+(Google Doc id `1Px9j9xQxAkbXU264HX1d6M8zRa1OLhcNUtdlGUTEDFA`) — **`Live Preview` /
+`System Preview`** (route `/preview` or `/demo`), LabWired-first, Leptos + Rust +
+WASM, 2×3 dynamic-window deterministic showcase, Option A built-in fixture +
+simulated Nix/MQTT edge config, two deterministic terminals (no LLM), pure
+browser v1; decision `t_20261223_2x3_showcase` (decisions line 14).
+
 ### 2.3 `labwired` — LabWired Core firmware simulator
 
 | Field | Value |
 | --- | --- |
 | Path | `/workspace/labwired` |
 | Remote | `https://github.com/Centameta/labwired.git` (Centameta fork of `w1ne/labwired-core`) |
-| Branch / HEAD at generation | `main` @ `4b5288d04` (2026-12-10) |
+| Branch / HEAD at refresh | `main` @ `ab653a709` (2026-12-22); `nixy-edge` subtree pin stays `third_party/labwired` @ `4b5288d` |
 | Toolchain | Rust `1.95.0` (`rust-toolchain.toml`); Xtensa/ESP32 crates pin `channel = "esp"` (not installed in this container) |
 | Size | ~1.2 GB; 235 crate directories under `crates/` (core simulator, CLI, config, codegen, many firmware/board smoke crates) |
 
@@ -217,22 +239,31 @@ CI: 8 workflows — `core-ci.yml` (PR gate), `core-nightly.yml`,
 | --- | --- |
 | Path | `/workspace/centameta.com` |
 | Remote | `https://github.com/Centameta/centameta.com.git` |
-| Branch / HEAD at generation | `main` @ `dd2c119` (2026-12-21); `VERSION` = `0.1.0` |
-| Size | ~1.8 MB |
+| Branch / HEAD at refresh | `main` @ `96e0622` (2026-12-23; `feat(playground): board-text emission contract, session contract and blueprint alignment (#9)`); `VERSION` = `0.1.0` |
+| Size | ~2.7 MB |
 
 Key paths: `index.html`, `style.css`, `brand-theme.css`, `agent/` +
 `agent.txt` (Device Creator agent guide), `dev/` (developer quickstart),
 `blogs/YYYY/MM/DD_slug.html` (including the Unified Rust-First Fleet blueprint),
 `llms.txt`, `sitemap.xml`, `robots.txt`, `CNAME` (`centameta.com`), `.nojekyll`,
-`docs/PLAYGROUND_ARCHITECTURE.md` (six-pane playground blueprint),
-`src/playground/` (dependency-free contract scaffold: `contracts.mjs`,
+`docs/PLAYGROUND_ARCHITECTURE.md` (six-pane JS playground blueprint —
+**superseded** by the 2026-12-23 2×3 showcase design; historical files left
+intact), `src/playground/` (dependency-free contract scaffold: `contracts.mjs`,
 `events.mjs`, `hash.mjs`, `index.mjs`, `layout.mjs`, `store.mjs`, `panes/`,
 `adapters/`, `fixtures/`, `playground.test.mjs`).
+
+The active showcase target is the **`Live Preview` / `System Preview`** page
+(route `/preview` or `/demo`): read-only deterministic 2×3 dynamic-window
+showcase, LabWired-first, Leptos + Rust + WASM, two deterministic terminals
+(no LLM), Option A built-in fixture + simulated Nix/MQTT edge config. Design
+doc: Drive `Hermes/reference/2026-12-23-centameta-2x3-browser-showcase-design.md`
+(id `1Px9j9xQxAkbXU264HX1d6M8zRa1OLhcNUtdlGUTEDFA`); engine plan:
+`nixy-edge/docs/playground.md`.
 
 Verify / serve:
 
 ```bash
-node --test src/playground/playground.test.mjs        # 19 pass at generation
+node --test src/playground/playground.test.mjs        # 30 pass at refresh
 python3 -m http.server 8000 --bind 127.0.0.1          # manual preview
 # Deploy: push to main; GitHub Pages from root (CNAME + .nojekyll); see DEPLOY.md
 ```
@@ -258,8 +289,12 @@ python3 -m http.server 8000 --bind 127.0.0.1          # manual preview
   update branch, followed by both headless checks.
 - **`centameta.com` documents and links the other repos**: the Device Creator
   homepage/`agent.txt` describe `nixy-edge` and its LabWired circuit/firmware
-  checks; the playground blueprint and `src/playground/` contracts align the
-  six-pane simulator with `labwired` engines and `nixy-edge` telemetry.
+  checks; the active showcase plan is the 2×3 dynamic-window `Live Preview` /
+  `System Preview` (Leptos + Rust + WASM, LabWired-first, deterministic, no
+  LLM/backend in v1) from Drive
+  `Hermes/reference/2026-12-23-centameta-2x3-browser-showcase-design.md` and
+  `nixy-edge/docs/playground.md`. The older six-pane JS blueprint and
+  `src/playground/` contracts are superseded and parked.
 - **`labwired`** is the deterministic simulator layer used by `nixy-edge` for
   circuit/firmware verification and by `centameta.com` for the browser
   playground story. It is a fork of the upstream project and carries a
@@ -287,7 +322,7 @@ python3 -m http.server 8000 --bind 127.0.0.1          # manual preview
 | Webapp | enabled, binds `0.0.0.0:9120` (`config.yaml`); dashboard basic auth enabled; host-side compose should map to loopback only |
 | Session store | `/opt/data/state.db` (sessions, messages, usage); board DB `/opt/data/kanban.db` |
 | System prompt | `/opt/data/SOUL.md` (staff-engineer persona, approval gates, reporting format) |
-| Persistent memory | `/opt/data/memories/MEMORY.md` (678 B) and `/opt/data/memories/USER.md` (617 B); injected each session |
+| Persistent memory | `/opt/data/memories/MEMORY.md` (1,240 B; 30% of 4,000) and `/opt/data/memories/USER.md` (617 B; 30% of 2,000); injected each session |
 | System audit | `/opt/data/system_audit_2026-12-21.md` |
 
 ### 3.2 Environment variables (non-secret values only)
@@ -305,7 +340,7 @@ python3 -m http.server 8000 --bind 127.0.0.1          # manual preview
 | `HERMES_SITE` | `/opt/hermes/.venv/lib/python3.14/site-packages` |
 | `HERMES_KANBAN_DB` | `/opt/data/kanban.db` |
 | `HERMES_KANBAN_WORKSPACES_ROOT` | `/opt/data/kanban/workspaces` |
-| `HERMES_KANBAN_WORKSPACE` | per-task scratch dir (this task: `/opt/data/kanban/workspaces/t_43ca7ffe`) |
+| `HERMES_KANBAN_WORKSPACE` | per-task scratch dir (example: `/opt/data/kanban/workspaces/t_8120cacc`) |
 | `HERMES_KANBAN_BOARD` | `default` |
 | `HERMES_KANBAN_CLAIM_TTL_SECONDS` | `900` |
 | `HERMES_PROFILE` | `default` |
@@ -331,17 +366,18 @@ commit, or copy them. Provider API keys are referenced by env-var name in
 | --- | --- |
 | `config.yaml` | Live Hermes config: model/provider/fallback chain, plugins, webapp, dashboard auth, kanban (`max_in_progress: 1`), approvals (`cron_mode: approve`), memory limits. |
 | `SOUL.md` | System prompt for agent sessions. |
-| `scripts` → `/workspace/agent_tracker/helpers/scripts` | **Directory symlink.** Hermes only executes cron scripts that resolve inside `$HERMES_HOME/scripts/`; absolute paths, `..`, and per-file symlinks outside are rejected. Keep bare filenames in `jobs.json`. |
+| `scripts` → `/workspace/agent_tracker/helpers/scripts` | **Directory symlink.** Hermes only executes cron scripts that resolve inside `$HERMES_HOME/scripts/`; absolute paths, `..`, and per-file symlinks outside are rejected. Keep bare filenames in `jobs.json`. The link target is the **live git checkout**: a branch checkout or stale `main` without the script makes the job fail `Script not found` (see §3.3.1 and §3.4). |
 | `cron/` | `jobs.json` (live job definitions), `executions.db`, `deliveries.db`, `output/<job_id>/<ts>.md` (per-run prompt + response), `admissions/`, `cancels/`, `ticker_heartbeat`, `ticker_last_success`. |
 | `kanban.db` | Kanban board (tasks, task_links, task_runs, task_events, comments, attachments). |
 | `kanban/` | `workspaces/<task_id>` (per-run scratch), `attachments/`, `boards/`, `logs/`, `specs/`. |
-| `skills/` | 47 `SKILL.md` files across categories (`autonomous-ai-agents`, `creative`, `devops`, `email`, `media`, `note-taking`, `productivity`, `research`, `social-media`, `software-development`, `web`). Plain directory, **not** a git repo. |
+| `skills/` | 48 `SKILL.md` files across categories (`autonomous-ai-agents`, `creative`, `devops`, `email`, `media`, `note-taking`, `productivity`, `research`, `social-media`, `software-development`, `web`). Plain directory, **not** a git repo. |
 | `memories/` | `MEMORY.md`, `USER.md` (persistent memory). |
 | `state/` | `connector_ledger.db`, `quota_config.json`, `quota_circuit.json` (when tripped), `drive-inbox-state.json`, `triage-precheck.json`, `status_board_state.json`, `status_board_events.jsonl`, `system_report_heartbeat.json`, lock files. |
 | `hermes_one/drive/` | Read-only mirror of Drive `Hermes/` (see §4). |
 | `hermes_one/reports/` | `daily/`, `weekly/`, `snapshots/`, `issue_state.json`, `known_issues.txt`. |
-| `hermes_one/logs/` | `inbox_precheck.log`, `drive_inbox.log`, `triage_precheck.log`, `pull_drive.log`, `preflight_publish.log`, `quota_guard.log`. |
-| `hermes_one/state/` | `pull_drive_state.json`, `daily-task-report.json`. |
+| `hermes_one/reference/` | Authoritative local JSONL logs (`lessons.jsonl`, `decisions.jsonl`, `health.jsonl`) + their READMEs; Drive `Hermes/reference/` is a scheduled backup (`lessons_push.py`), never source of truth. |
+| `hermes_one/logs/` | `inbox_precheck.log`, `drive_inbox.log`, `triage_precheck.log`, `pull_drive.log`, `preflight_publish.log`, `quota_guard.log`, `lessons_push.log`. |
+| `hermes_one/state/` | `pull_drive_state.json`, `daily-task-report.json`, `lessons_push_state.json`. |
 | `lsp/` | `bin/bash-language-server` + node_modules. |
 | `logs/` | Gateway / managed-worker logs. |
 | `sessions/` | Session artifacts. |
@@ -350,20 +386,46 @@ commit, or copy them. Provider API keys are referenced by env-var name in
 | `cache/scratch/` | `TMPDIR` scratch space (24 h pruning). |
 | `attachments/`, `uploads/`, `downloads/` | Task attachments and uploads. |
 
-### 3.4 Cron jobs (live `/opt/data/cron/jobs.json` — 10 jobs, 9 enabled, 1 paused)
+### 3.3.1 Host vs. container paths (cron and logs)
+
+Cron runs **inside the `hermes` container**; `jobs.json` stores bare script
+filenames and Hermes resolves them only under `$HERMES_HOME/scripts/`
+(`/opt/data/scripts` → `/workspace/agent_tracker/helpers/scripts`). Host paths
+never belong in `jobs.json` or in helper defaults.
+
+| What | Container (inside Hermes Docker) | Host (YogaLinux) |
+| --- | --- | --- |
+| Repo checkout | `/workspace/agent_tracker` | `/home/ilhan/hermes_one/agent_tracker` |
+| Helper scripts (source of truth) | `/workspace/agent_tracker/helpers/scripts/...` | `/home/ilhan/hermes_one/agent_tracker/helpers/scripts/...` |
+| `$HERMES_HOME/scripts` link | `/opt/data/scripts -> /workspace/agent_tracker/helpers/scripts` | `/home/ilhan/hermes_docker/data/scripts` (symlink target is the container path; resolves only inside the container) |
+| Authoritative logs (source of truth) | `/opt/data/hermes_one/reference/{decisions,lessons,health}.jsonl` | `/home/ilhan/hermes_docker/data/hermes_one/reference/{decisions,lessons,health}.jsonl` |
+| Drive mirror (scheduled backup, NOT source of truth) | `/opt/data/hermes_one/drive/reference/` | `/home/ilhan/hermes_docker/data/hermes_one/drive/reference/` |
+
+- Cron script resolution goes through the `/opt/data/scripts` symlink into the
+  live checkout, so the script must exist on the **checked-out tree** when the
+  job fires. Merge the script to `main` before scheduling its cron job; a
+  worker on a `task/*` branch or a stale `main` checkout hides scripts added
+  later.
+- `lessons_push.py` (cron `f46459e995a7`) reads the container log paths
+  (`/opt/data/hermes_one/reference/...`) and uploads to Drive
+  `Hermes/reference/`; run it inside the container, or pass
+  `--path`/`--decisions-path`/`--health-path` overrides on another host.
+
+### 3.4 Cron jobs (live `/opt/data/cron/jobs.json` — 11 jobs, 11 enabled, 0 paused; `updated_at` 2026-12-24T00:20:58Z)
 
 | Job ID | Name | UTC schedule | Mode | Script / skills | Deliver | Purpose |
 | --- | --- | --- | --- | --- | --- | --- |
 | `327779e2fa11` | Daily pre-flight check | `0 1 * * *` | No-agent script | `publish_preflight.py` | `local` | Provider/gateway/repo fact sheet → Drive `kanban-reports/<date>/preflight-check.md` + `reports/preflight/`. |
-| `173533a81db1` | Drive pull (Hermes mirror) | `15 */2 * * *` | No-agent script | `pull_drive.py` | `local` | Mirror Drive `Hermes/` to `/opt/data/hermes_one/drive` (`changes.list` + daily refresh). |
-| `8d548e868aab` | Kanban inbox ingestion | `20,50 * * * *` | Agent + pre-run gate | `inbox_precheck.py` + skill `drive-kanban-inbox` | `inbox` | Ingest Drive `kanban-inbox/pending/*.md` into Kanban cards; empty ticks are silent. |
+| `173533a81db1` | Drive pull (Hermes mirror) | `15 6 * * *` | No-agent script | `pull_drive.py` | `local` | Daily 06:15: mirror Drive `Hermes/` to `/opt/data/hermes_one/drive` (`changes.list` + daily folder refresh). |
+| `8d548e868aab` | Kanban inbox ingestion | `20 * * * *` | Agent + pre-run gate | `inbox_precheck.py` + skill `drive-kanban-inbox` | `inbox` | Hourly at :20: ingest Drive `kanban-inbox/pending/*.md` into Kanban cards (assigned `default`); empty ticks are silent. |
 | `35318e83e806` | Kanban board triage | `5 */2 * * *` | Agent + pre-run gate | `triage_precheck.py` + skills `kanban-board-triage`, `github` | `inbox` | Triage blocked cards, review/merge locally verified PRs, 4-slot status board. |
 | `bf06eea8ca08` | News for daystart | `0 8 * * 1-5` | Agent | prompt only | `push,bot-chat:default` | Weekday AI/tech/market news digest, deduped. |
 | `ea0aeb679760` | Daily system report | `0 9 * * *` | No-agent script | `system_report_daily.py` | `push,bot-chat:default` | Deterministic daily system snapshot + report + Drive publish. |
 | `e314bc598be1` | system-report-weekly | `0 10 * * 1` | Agent + pre-run | `system_report_weekly_diff.py` | `push,bot-chat:default` | Weekly diff + 1-page system report. |
 | `3d13d38bb144` | Monthly system needs check | `0 11 1 * *` | Agent | skill `hermes-kanban-task-management`, toolsets `terminal,file` | `inbox` | Mints idempotency-keyed monthly needs-check Kanban card. |
 | `f91ea5e7d9fa` | Monthly agent stack inventory | `30 11 1 * *` | Agent | prompt only | `inbox` | Monthly inventory of routines/tools/skills, changed-only report. |
-| `151b2cce08f6` | Morning briefing | `45 8 * * *` | Agent — **PAUSED** | prompt only | `push,bot-chat:default` | Calendar/weather/mail briefing (disabled; connectors not connected). |
+| `f46459e995a7` | Lessons/decisions log Drive backup (end of day) | `50 23 * * *` | No-agent script | `lessons_push.py` | `local` | Validates lessons/decisions/health JSONL, pushes changed md5s to Drive `Hermes/reference/`, keeps newest 20 backups; local is source of truth. |
+| `151b2cce08f6` | Morning briefing | `45 8 * * *` | Agent | prompt only | `push,bot-chat:default` | Calendar/weather/mail briefing (enabled/scheduled; last run 2026-12-23 08:47 UTC ok; connectors not connected). |
 
 Scheduling rules and pitfalls:
 
@@ -376,8 +438,20 @@ Scheduling rules and pitfalls:
   `[SILENT]` as the whole response suppresses delivery on no-op ticks.
 - Quota-gated scripts exit 0 with `SKIPPED_QUOTA_CIRCUIT_OPEN` /
   `SKIPPED_SOFT_STOP` so cron does not storm failures.
-- `helpers/config/schedules.md` is a **snapshot**; regenerate it when jobs
-  change. See §9 for current drift.
+- **Cron script resolution — 2026-12-22 `f46459e995a7` postmortem:** the job
+  failed 3× at 05:30, 06:30 and 07:30 UTC with `Script not found:
+  /workspace/agent_tracker/helpers/scripts/lessons_push.py`. `lessons_push.py`
+  was committed on branch `task/lessons-local-drive-backup` at 05:14:50 UTC,
+  but the shared checkout was switched to `task/agent-tools-inventory`
+  (05:21:26) and then `main` before the merge (06:23:39); the merge at 08:10:10
+  UTC put the script on `main`, and every run since succeeded (last run
+  2026-12-23 23:51 UTC ok). This was **not** a host-vs-container path mismatch:
+  the error path is the container path and the scheduler runs in the container.
+  Rule: keep bare script names, merge the script to `main` before scheduling,
+  and never rely on a script that exists only on a task branch.
+- `helpers/config/schedules.md` is a **snapshot** (2026-12-23 06:51 UTC, 11 jobs)
+  but still marks `151b2cce08f6` PAUSED while live `jobs.json` has it enabled;
+  regenerate it when jobs change. See §9 for current drift.
 
 ### 3.5 Provider routing & fallback chain
 
@@ -402,8 +476,9 @@ Scheduling rules and pitfalls:
 - The chain is automatic (`_fallback_chain`); a turn falls back on provider
   errors/429s. Bail out cleanly only when every fallback is exhausted or a
   non-LLM tool/API returns 429.
-- Plugins enabled: `google`, `hermes-mobile-app-connector`, `memory-wiki`,
-  `qqbot`, `weixin`. Bundled plugins: 53 enabled, 3 disabled (`chronos`,
+- Plugins configured enabled (6): `google`, `hermes-mobile-app-connector`,
+  `kanban-judge`, `memory-wiki`, `qqbot`, `weixin`; configured disabled: none.
+  `hermes plugins list --plain`: 59 enabled, 3 not enabled (`chronos`,
   `disk-cleanup`, `security-guidance`).
 - Connectors: `googledrive` connected (hosted OAuth via Nous Portal; tokens
   external). Other hosted connectors not connected. MCP servers: none.
@@ -412,19 +487,20 @@ Scheduling rules and pitfalls:
 
 ### 3.6 Installed vs. missing CLI/LSP tools
 
-`bash docker/agent-dev/verify-tools.sh` reports **all 22 documented tools
-verified**. Broader probe at generation:
+`bash docker/agent-dev/verify-tools.sh` reports **All 29 tools verified**
+(2026-12-24). Broader probe at refresh:
 
 **Present (key tools):**
 
 | Area | Tools |
 | --- | --- |
 | Git/GitHub | `git` 2.47.3, `gh` 2.108.0 (logged in as `ilhangrn`), `delta` 0.18.2 |
-| Runtimes | `python3` 3.14.9 (Hermes venv; PyYAML 6.0.5, pytest 9.2.0), `uv` 0.13.5, `node` 26.15.1, `npm` 12.2.2, `npx` |
+| Runtimes | `python3` 3.14.9 (Hermes venv; PyYAML 6.0.5), `pytest` 9.2.0 (`/usr/local/bin/pytest`, dev venv), `uv` 0.13.5, `node` 26.15.1, `npm` 12.2.2, `npx`, `ctx7` 0.13.6 |
+| Nix | `nix-portable` v012 (`/opt/data/.local/bin/nix-portable`), wrappers `nix`/`nix-shell`/`nix-instantiate`/`nix-build`/`nix-env`; `nix --version` → Nix `2.20.6`. `PROOT_TMP_DIR` must be under `$HOME/.cache/nix-portable/tmp` because `/tmp` is noexec |
 | Rust | `rustup` (toolchains 1.95.0 and 1.98.1), `cargo`/`rustc` 1.98.1, `rustfmt`, `clippy`, `cargo-nextest` 0.9.154, `wasm-bindgen` 0.2.130, `wasm-pack` 0.13.1, `wasm-opt` 134, `trunk` 0.22.2, `sccache` 0.21.0, `rust-analyzer` |
 | C/C++ | `gcc`, `g++`, `clang`, `cc`, `ld`, `cmake`, `make`, `pkg-config`, `arm-none-eabi-gcc` |
 | Shell/CI lint | `shellcheck` 0.10.0, `shfmt` v3.15.0, `actionlint` 1.7.12, `pre-commit` 4.7.0, `yq` v4.55.1 |
-| Data/text | `sqlite3` 3.46.1, `jq` 1.7, `tree`, `rg` (ripgrep 15.2.0), `fd` 10.2.0, `ast-grep` 0.51.3 (use `ast-grep`; `sg` is util-linux) |
+| Data/text | `sqlite3` 3.46.1, `jq` 1.7, `tree`, `rg` (ripgrep 15.2.0), `fd` 10.2.0, `ast-grep` 0.51.3 (use `ast-grep`; `sg` is util-linux), `rsync` 3.5.0, `unzip` 6.00, `zip` 3.0, `lsof` 4.99.4 |
 | Security/SCA | `osv-scanner` 2.8.0, `betterleaks` 1.10.1 |
 | Simulation/EDA | `ngspice`, `arm-none-eabi-gcc` |
 | LSP | `bash-language-server` 5.8.1 (`/opt/data/lsp/bin` and PATH), `yaml-language-server` 2.0.0, `rust-analyzer` |
@@ -433,9 +509,11 @@ verified**. Broader probe at generation:
 
 **Missing / not installed:**
 
-- **Nix**: `nix`, `nix-shell`, `nixos-rebuild`, `devenv`, `direnv` — nixy-edge
-  checks run as plain `cargo`/`trunk`; no nix needed.
-- **Other package managers/runtimes**: `deno`, `bun`, `pip` (module) — use `uv`.
+- **Nix extras**: `nixos-rebuild`, `devenv`, `direnv` are not installed
+  (nix-portable provides `nix`/`nix-shell` only; `ci_local.sh` runs plain
+  `cargo`/`trunk`).
+- **Other package managers/runtimes**: `deno`, `bun`, `pip` (module — `pip3`
+  binary exists at `/usr/bin/pip3`; use `uv`).
 - **LSP/editor servers**: `pyright`/`pyright-langserver`, `gopls`,
   `typescript-language-server`, `vscode-eslint-language-server`, `clangd`,
   `lua-language-server`.
@@ -450,8 +528,7 @@ verified**. Broader probe at generation:
 - **Infra**: `podman`, `kubectl`, `helm`, `terraform`, `tofu`, `ansible`,
   `aws`, `gcloud`, `az`.
 - **Debug/sys**: `gdb`, `lldb`, `valgrind`, `perf`, `strace`, `ltrace`, `fzf`,
-  `bat`, `ag`, `difft`, `wget`, `rsync`, `unzip`, `zip`, `zstd`, `screen`,
-  `htop`.
+  `bat`, `ag`, `difft`, `wget`, `zstd`, `screen`, `htop`.
 - **Other coding agents**: `code`, `claude`, `codex`, `gemini`, `ollama` —
   not installed.
 
@@ -466,7 +543,7 @@ with `docker compose exec hermes bash /workspace/agent_tracker/docker/agent-dev/
 - Daily limit 1,000 calls, resets 00:00 UTC. 70% warn once/day; 85% soft-stop
   blocks low-priority sync (`pull_drive`); 100% or any `429 DAILY_LIMIT_REACHED`
   trips the circuit until 00:02 UTC.
-- At generation (2026-12-22 02:28 UTC): 71/1000 calls (7.1%), circuit closed,
+- At refresh (2026-12-24 01:01 UTC): 1/1000 calls today (0.1%), circuit closed,
   0 errors. Agent-side connector calls are backfilled by
   `quota_guard.py reconcile-agent-calls`.
 - Log rotation: `rotate_logs.py`, 2 MB × 5 gzip backups.
@@ -487,8 +564,11 @@ with `docker compose exec hermes bash /workspace/agent_tracker/docker/agent-dev/
   after `kanban.failure_limit` (default 2) it auto-blocks (`gave_up`).
 - Stale-run reclaim: `dispatch_stale_timeout_seconds` 14400 **and** 3600 s
   without a heartbeat. Heartbeat every few minutes on long runs.
-- Snapshot at generation: 88 tasks — 69 done, 6 archived, 6 ready, 4 todo,
-  2 scheduled, 1 running.
+- Snapshot at refresh (2026-12-24 00:57 UTC): 104 tasks — 94 done, 7 archived,
+  1 ready, 1 running, 1 scheduled.
+- Drive inbox ingestion (`inbox_precheck.py` + `drive-kanban-inbox` skill) now
+  passes `assignee="default"` (commit `2de10de`, 2026-12-22), so ingested cards
+  land ready and assigned to `default` instead of unassigned.
 
 ---
 
@@ -516,8 +596,8 @@ Connector: hosted `googledrive` via Nous Portal OAuth. Operations used:
 | `Hermes/reports/preflight/` | `19y6Rb34tqhwy7pJNbymOgPtI8zR9AZX1` | Same schema. |
 | `Hermes/reports/routines-cost-model/` | `1KEFSqPe_9YfXv852LA2NYtntsgcSjEby` | Same schema. |
 
-Local mirror: `/opt/data/hermes_one/drive/` (refreshed by `pull_drive.py` every
-2 h at :15, with a daily folder refresh; state
+Local mirror: `/opt/data/hermes_one/drive/` (refreshed by `pull_drive.py` daily
+at 06:15 UTC per cron `173533a81db1`, with a daily folder refresh; state
 `/opt/data/hermes_one/state/pull_drive_state.json`). The mirror is **read-only
 and can be stale for `pending/`** — always use the Drive connector for
 authoritative inbox listings and never delete/move Drive files based on the
@@ -540,9 +620,11 @@ mirror.
    `inbox_state.py dup <path> --title "<Title>"` (content hash, normalised
    title, or Repo + task branch). Duplicate → move to `rejected/` with note.
 6. Creates card: `hermes kanban create "<Title>" --body-file <path>
-   --created-by kanban-inbox --idempotency-key "drive-inbox-<fileId>" --json`.
-   `--priority N` only for plain integers `0 <= N <= 100`; no `--assignee`,
-   no `--branch`. Cards land ready/unassigned.
+   --assignee default --created-by kanban-inbox --idempotency-key "drive-inbox-<fileId>" --json`.
+   `--priority N` only for plain integers `0 <= N <= 100`; no `--branch`.
+   Cards land ready and assigned to `default` (commit `2de10de`; also
+   `inbox_precheck.py` `create_kanban_card(assignee="default")` and the
+   `drive-kanban-inbox` skill's `--assignee default` rule).
 7. Moves + renames via one `UPDATE_FILE_PUT`: `<YYYY-MM-DD>-<name>.md` into
    `ingested/` (or `rejected/` for invalid, after appending the rejection
    note with `EDIT_FILE`).
@@ -607,8 +689,18 @@ Per UTC date folder `Hermes/kanban-reports/<YYYY-MM-DD>/`:
 
 ### 4.4 `reference/` contents
 
-Live Drive listing at generation (4 files): `engineering-standards.md`,
-`centaRadar AGENTS.md`, `centaRadar MASTER_PLAN.md`, `centaRadar blueprint.md`.
+Live Drive listing at refresh (2026-12-24, `FIND_FILE` in folder
+`1t045uEHxCgYpbMnK0wEKqQS4kZ38g9x0`):
+`2026-12-23-centameta-2x3-browser-showcase-design.md` (Google Doc, id
+`1Px9j9xQxAkbXU264HX1d6M8zRa1OLhcNUtdlGUTEDFA`), `MASTER-INDEX.md` (id
+`1dVEgFvJsXdU7Q39LQCpePTTd4iTUFLZr`, refreshed from this file),
+`agent-best-practices.md`, `agent-tools.md`, `brave_trade_report.html`,
+`centaRadar AGENTS.md`, `centaRadar MASTER_PLAN.md`, `centaRadar blueprint.md`,
+`decisions.jsonl`, `health.jsonl`, `lessons.jsonl`, `free-llm-api-providers.md`,
+`engineering-standards.md`, `lessons-README.md`,
+`decisions-and-health-README.md`. The last three each have a stale duplicate
+(older id/size) alongside the current copy; left untouched (cleanup is a
+separate Drive task).
 
 The local mirror (`/opt/data/hermes_one/drive/reference/`, 15 files) is a
 pull-through cache and never deletes files that left Drive, so it also holds
@@ -619,11 +711,12 @@ stale copies from earlier: `Agent platform architecture and security design.md`,
 `agent-best-practices.md`, `agent-tools.md`, `decisions-and-health-README.md`,
 `decisions.jsonl`, `free-llm-api-providers.md`, `health.jsonl`,
 `lessons-README.md`, `lessons.jsonl`, `roadmap.md`,
-`brave_trade_report.html`. Treat the Drive connector as authoritative.
+`brave_trade_report.html`. It does not yet contain `MASTER-INDEX.md` or the
+2×3 design doc; treat the Drive connector as authoritative.
 
 `engineering-standards.md` is the mandatory coding/verification standard
 referenced by task-inbox cards. This master index is published to this folder
-as `MASTER-INDEX.md`.
+as `MASTER-INDEX.md` (id `1dVEgFvJsXdU7Q39LQCpePTTd4iTUFLZr`).
 
 ### 4.5 `reports/` schema (`report_delta.py`)
 
@@ -640,9 +733,12 @@ Injected every session from `/opt/data/memories/`:
 
 - **Operator/environment facts:** `gh` logged in as `ilhangrn`; approvals
   `cron_mode=approve` (flagged cron commands auto-approve; `deny` blocks them);
-  container tool set (fd, uv, wasm-bindgen, ast-grep, osv-scanner, betterleaks);
-  `TMPDIR=/opt/data/cache/scratch`; `/opt/data/skills` is not a git repo, so
-  only `/workspace/agent_tracker` files are committed.
+  container tool set (fd, uv, wasm-bindgen, ast-grep, osv-scanner, betterleaks,
+  ctx7 0.13.6, nix-portable v012 / Nix 2.20.6); `TMPDIR=/opt/data/cache/scratch`;
+  `/opt/data/skills` is not a git repo (48 `SKILL.md` files), so only
+  `/workspace/agent_tracker` files are committed; every Drive file the agent
+  creates stays inside `Hermes/` (`Hermes/reference/` docs, `Hermes/logs/`
+  JSONL).
 - **User preferences:** user manages host-side Docker rebuilds/redeploys and
   expects Dockerfile/compose changes prepared; follow-ups after a task chain
   are Kanban cards chained on the dependency (not cron gates); Hermes can stop
@@ -925,7 +1021,9 @@ restart (do not restart automatically).
 | Helper scripts + cron wiring | `helpers/scripts/README.md`, `helpers/config/schedules.md`, `helpers/tools/wrappers.json`, `helpers/connectors/connectors.json`, `helpers/plugins/inventory.md` |
 | Platform roadmap & security design | `ROADMAP.md`, `docs/architecture/platform-and-security.md`, `docs/runbooks/ubuntu-pilot.md` |
 | Control plane | `agent-control-plane/README.txt`, `agent-control-plane/AGENTS.txt` |
-| Product repos | `nixy-edge/README.md` + `docs/development.md` + `docs/architecture.md`; `labwired/README.md` + `CONTRIBUTING.md`; `centameta.com/README.md` + `DEPLOY.md` + `agent.txt` + `docs/PLAYGROUND_ARCHITECTURE.md` |
+| Product repos | `nixy-edge/README.md` + `docs/development.md` + `docs/architecture.md` + `docs/playground.md`; `labwired/README.md` + `CONTRIBUTING.md`; `centameta.com/README.md` + `DEPLOY.md` + `agent.txt` + `docs/PLAYGROUND_ARCHITECTURE.md` (superseded blueprint) |
+| 2×3 browser showcase design | Drive `Hermes/reference/2026-12-23-centameta-2x3-browser-showcase-design.md` (Google Doc id `1Px9j9xQxAkbXU264HX1d6M8zRa1OLhcNUtdlGUTEDFA`); `nixy-edge/docs/playground.md`, `playground-engine-spike.md`, `playground-session.md`; decisions line 14 (`t_20261223_2x3_showcase`) |
+| Logs & path contract | `/opt/data/hermes_one/reference/{lessons,decisions,health}.jsonl` (host: `/home/ilhan/hermes_docker/data/hermes_one/reference/`); §3.3.1 |
 | Engineering standards | Drive `Hermes/reference/engineering-standards.md` (mirror: `/opt/data/hermes_one/drive/reference/`) |
 | Container image | `docker/agent-dev/README.md`, `docker/agent-dev/Dockerfile`, `docker/agent-dev/verify-tools.sh` |
 | Release protocol | `docs/RELEASE_PROTOCOL.md`, `helpers/scripts/release.py`, `helpers/scripts/tests/test_release.py` |
@@ -951,28 +1049,37 @@ python3 /workspace/agent_tracker/helpers/scripts/board_query.py stats
 cat /opt/data/hermes_one/state/pull_drive_state.json
 ```
 
-**Known drift at generation (2026-12-22):**
+**Known drift at refresh (2026-12-24):**
 
-1. `helpers/config/schedules.md` is a snapshot from 2026-12-21 05:05 UTC with
-   **8 jobs**; live `cron/jobs.json` has **10** (adds monthly jobs
-   `3d13d38bb144` and `f91ea5e7d9fa`). The daily system report row in the
-   snapshot names `system_report_collect.py`, while the live job's `script`
-   field is `system_report_daily.py` (which wraps the collector).
-2. `nixy-edge` working tree is checked out on `task/nixy-edge-circuit-core`
-   (`4c4a758d`, pushed to origin), not `main` (`bdcdf0b0`). Use
-   `origin/main` when checking whether work has landed.
+1. `helpers/config/schedules.md` is a snapshot from 2026-12-23 06:51 UTC with
+   **11 jobs**, but it still marks `151b2cce08f6` Morning briefing **PAUSED**
+   while live `cron/jobs.json` has `enabled=true`, `state=scheduled` (last ran
+   ok 2026-12-23 08:47 UTC). Regenerate from live `jobs.json`.
+2. `/workspace/agent_tracker` (`main`) has uncommitted WIP at refresh time
+   (`docs/INDEX.md`, `helpers/scripts/{hermes_health_scan,inbox_precheck,system_report_collect,system_report_daily}.py`,
+   `helpers/scripts/tests/{test_inbox_precheck,test_system_report_collect}.py`).
+   Left untouched; workers should use a worktree under `$HERMES_KANBAN_WORKSPACE`.
 3. `/opt/data/hermes_one/drive/kanban-inbox/pending/` mirror entries can be
    stale; Drive is authoritative for inbox state.
-4. `/opt/data/skills` is a plain directory (47 `SKILL.md` files) and cannot be
+4. Drive `Hermes/reference/` has stale duplicate copies of
+   `engineering-standards.md`, `lessons-README.md`, and
+   `decisions-and-health-README.md` next to the current files (left untouched).
+5. The local Drive mirror `/opt/data/hermes_one/drive/reference/` does not yet
+   include `MASTER-INDEX.md` or the 2×3 design doc; `pull_drive.py` refreshes
+   daily at 06:15 UTC.
+6. `/opt/data/skills` is a plain directory (48 `SKILL.md` files) and cannot be
    committed; changes there are node-local until captured elsewhere.
-5. `nixy-edge/crates/{features,inference,storage}` and `apps/model-trainer`
+7. `nixy-edge/crates/{features,inference,storage}` and `apps/model-trainer`
    exist as placeholders but are not in the root Cargo workspace members.
-6. `labwired/third_party/iolinki` submodule is uninitialized (not needed for
+8. `labwired/third_party/iolinki` submodule is uninitialized (not needed for
    nixy-edge checks).
-7. `labwired` Xtensa crates need the Espressif `esp` rustup channel, which is
+9. `labwired` Xtensa crates need the Espressif `esp` rustup channel, which is
    not installed in this container.
+10. `hermes cron doctor` reports 4 unverified-delivery findings
+    (`bf06eea8ca08`, `151b2cce08f6`, `ea0aeb679760`, `e314bc598be1`): the push
+    adapter acked without message evidence. Not fixed here.
 
 ---
 
 *Published to `agent_tracker` (`docs/INDEX.md`) and Google Drive
-`Hermes/reference/MASTER-INDEX.md`.*
+`Hermes/reference/MASTER-INDEX.md` (id `1dVEgFvJsXdU7Q39LQCpePTTd4iTUFLZr`).*
