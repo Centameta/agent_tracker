@@ -18,6 +18,9 @@ image.
 | `ast-grep` | 0.51.3 | structural code search; native binary installed by its npm postinstall |
 | `shfmt`, `yq`, `actionlint`, `cargo-nextest`, `sccache` | 3.15.0, 4.55.1, 1.7.12, 0.9.154, 0.21.0 | shell/YAML/workflow linting, faster Rust tests and cached builds |
 | `pre-commit` | 4.7.0 | git hooks across active repos |
+| `betterleaks` | 1.10.1 | repository secret scanning |
+| Hermes Python, Node.js, `uv` | inherited from the pinned Hermes base | gateway and developer tooling |
+| `wasm-bindgen` | 0.2.130 | CLI for matching lockfiles; labwired currently needs 0.2.121 |
 | `ctx7` (Context7 CLI) | 0.13.6 | current library docs without an MCP server (`ctx7 search` / `ctx7 docs`) |
 | `nix` (nix-portable) | v012 (Nix 2.20.6) | `nix develop` / flake checks for `nixy-edge` without root; store downloads into `$HOME/.nix-portable` on first use |
 | `bash-language-server`, `yaml-language-server` | 5.8.1, 2.0.0 | LSPs for shell/YAML editing |
@@ -47,8 +50,9 @@ docker build -f docker/agent-dev/Dockerfile \
   -t centameta-agent-dev:local .
 ```
 
-Override `BASE_IMAGE` to match the tag the compose service already runs, for
-example `--build-arg BASE_IMAGE=nousresearch/hermes-agent:stable`.
+The default base digest matches Compose. To test an upgrade, pass
+`--build-arg BASE_IMAGE=<image@digest>` and use the same digest for
+`HERMES_BASE_IMAGE` in Compose. Keep both defaults in sync when promoting it.
 
 For Compose, use the [portable Hermes deployment](../hermes/README.md).
 It builds this Dockerfile and refreshes the persistent dependency selection

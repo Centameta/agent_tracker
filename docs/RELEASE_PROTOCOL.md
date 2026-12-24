@@ -205,7 +205,7 @@ checkout). Every command is a dry run unless `--apply` is passed.
    promotes `[Unreleased]` to `## [X.Y.Z] - <date>` with fresh link references.
 5. **Run the repository's local checks** (the merge gate is local verification
    on `HEAD`, see `docs/INDEX.md` §6.2):
-   - `agent_tracker`: `python3 -m pytest helpers/scripts/tests -q`,
+   - `agent_tracker` (agent-dev image): `dev-python -m pytest helpers/scripts/tests -q`,
      `python3 agent-control-plane/scripts/validate_repo.py --root agent-control-plane`,
      `pre-commit run --all-files`.
    - `nixy-edge`: `bash helpers/scripts/ci_local.sh --repo /workspace/nixy-edge --keep-going`.

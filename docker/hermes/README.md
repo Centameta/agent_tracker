@@ -38,6 +38,65 @@ for the container's non-loopback listener even though Docker publishes it only
 to host loopback. A restored installation with dashboard authentication already
 configured does not need a new password.
 
+## Reproduce a release on another server
+
+Deploy the same Git commit and image digest. The image contains Hermes and the
+toolchain; the checkout supplies bind-mounted scripts. Neither contains the live
+Hermes data directory.
+
+On the build host, start from a clean checkout of the Git revision you intend
+to release. From the repository root, set `REGISTRY_REPO` to a registry image
+repository you control, then run:
+
+```sh
+set -eu
+: "${REGISTRY_REPO:?Set REGISTRY_REPO to the registry image repository}"
+test -z "$(git status --porcelain)" || { echo "Release checkout must be clean" >&2; exit 1; }
+revision=$(git rev-parse --verify HEAD)
+docker build -f docker/agent-dev/Dockerfile \
+  --label "org.opencontainers.image.revision=$revision" \
+  -t "$REGISTRY_REPO:$revision" .
+docker push "$REGISTRY_REPO:$revision"
+```
+
+Record the Git commit, the `sha256` digest printed by the push, and the platform
+of the built image. A single-platform image must match the new server's
+platform. Record the previous working revision and digest for rollback.
+
+On the new server:
+
+1. Check out the recorded commit. Prepare a separate data directory and
+   workspace with the permissions and scripts link described in
+   [New installation](#new-installation). In `docker/hermes/.env`, set
+   `HERMES_IMAGE` to `registry/repository@sha256:<recorded-digest>` and set the
+   host UID/GID and port. Do **not** run the local `docker compose build` step.
+2. Authenticate to the registry if needed. From `docker/hermes/`, pull and
+   check the pair before starting:
+
+   ```sh
+   docker compose pull hermes
+   bash verify-release.sh
+   ```
+
+3. Configure or restore Hermes state. On a fresh state directory, run
+   `docker compose run --rm --no-deps --pull never hermes hermes webapp password`
+   to set the dashboard password. Start without a build or tag resolution:
+
+   ```sh
+   docker compose up -d --no-build --pull never --wait --wait-timeout 180
+   docker compose ps
+   docker compose exec hermes bash /workspace/agent_tracker/docker/agent-dev/verify-tools.sh
+   ```
+
+   Verify the configured provider and model, connectors, skills and schedules,
+   then run an isolated Kanban task before enabling unattended work. Nix may
+   need network access and a writable cache on first use. Matching the image
+   does not pin hosted model behavior or reproduce private state.
+
+The preflight checks the checkout and image pair, not registry trust or the
+contents of a backup. Use a trusted registry and do not put credentials in the
+image, Git, or release metadata.
+
 ## Configure the agent
 
 The Compose `.env` controls host paths, UID/GID and ports. Hermes itself

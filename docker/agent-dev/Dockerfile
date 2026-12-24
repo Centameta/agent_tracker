@@ -19,14 +19,12 @@
 #
 # Build from the repository root:
 #   docker build -f docker/agent-dev/Dockerfile \
-#     --build-arg BASE_IMAGE=nousresearch/hermes-agent:latest \
 #     -t centameta-agent-dev .
 #
 # See README.md in this directory for the compose equivalent.
 
-# Keep this the same tag the compose file already runs so the rebuild does
-# not silently move to another upstream channel.
-ARG BASE_IMAGE=nousresearch/hermes-agent:latest
+# Keep the default digest in sync with docker/hermes/compose.yaml.
+ARG BASE_IMAGE=nousresearch/hermes-agent@sha256:31757ca295c4f050a47c2712bf9f2dcb5bc5d0ce3478c9709aa730d81388638b
 FROM ${BASE_IMAGE}
 
 USER root
