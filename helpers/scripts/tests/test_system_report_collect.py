@@ -647,6 +647,7 @@ def test_auth_refresh_expiring_and_heartbeat_gap_anomalies(env):
 def test_collector_survives_missing_sources(tmp_path, monkeypatch):
     root = tmp_path / "empty"
     root.mkdir()
+    monkeypatch.setenv("SYSTEM_REPORT_HEALTH_SCAN", "0")
     for key, value in {
         "HERMES_HOME": str(root), "STATE_DB_PATH": str(root / "missing-state.db"),
         "KANBAN_DB_PATH": str(root / "missing-kanban.db"), "CRON_DIR": str(root / "missing-cron"),

@@ -83,7 +83,8 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(inbox_precheck, "STATE_PATH", state_file)
     monkeypatch.setattr(inbox_precheck, "LOCK_PATH", lock_file)
     monkeypatch.setattr(inbox_precheck, "LOG_PATH", log_file)
-    monkeypatch.setattr(inbox_precheck, "TEMPLATES_DIR", Path("/opt/data/hermes_one/drive/templates"))
+    monkeypatch.setattr(inbox_precheck, "TEMPLATES_DIR", tmp_path)
+    monkeypatch.setattr(inbox_precheck, "is_duplicate", lambda text, title, repo: False)
     fake = FakeDrive()
     monkeypatch.setattr(inbox_precheck, "gdrive", fake)
     monkeypatch.setattr(

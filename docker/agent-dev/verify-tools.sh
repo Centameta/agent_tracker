@@ -8,6 +8,7 @@
 set -euo pipefail
 
 missing=()
+verified=0
 
 # check NAME BINARY [ARGS...]
 # Runs BINARY ARGS... and folds its output onto one line. Records NAME as
@@ -33,6 +34,7 @@ check() {
     output=$(printf '%s\n' "$raw" | tr '\n' ' ' | tr -s ' ')
     output=${output% }
     printf '%-26s %s\n' "$name" "$output"
+    verified=$((verified + 1))
 }
 
 check git git --version
@@ -59,15 +61,25 @@ check wasm-pack wasm-pack --version
 check trunk trunk --version
 check wasm-opt wasm-opt --version
 check shellcheck shellcheck --version
+check node node --version
+check uv uv --version
+check betterleaks betterleaks version
+check wasm-bindgen wasm-bindgen --version
+check hermes-python /opt/hermes/.venv/bin/python --version
 check dev-python dev-python -c 'import platform, yaml, pytest; print("Python %s (PyYAML %s, pytest %s)" % (platform.python_version(), yaml.__version__, pytest.__version__))'
 check mkdocs mkdocs --version
 check cargo cargo --version
 check rustc rustc --version
 check rustup rustup show active-toolchain
+for toolchain in 1.95.0 1.98.1; do
+    check "rustc $toolchain" rustup run "$toolchain" rustc --version
+    check "rustfmt $toolchain" rustup run "$toolchain" rustfmt --version
+    check "clippy $toolchain" rustup run "$toolchain" cargo clippy --version
+done
 
 if ((${#missing[@]} > 0)); then
     printf '\nMissing or failing tools (%d): %s\n' "${#missing[@]}" "${missing[*]}" >&2
     exit 1
 fi
 
-printf '\nAll %d tools verified.\n' 29
+printf '\nAll %d tool checks passed.\n' "$verified"

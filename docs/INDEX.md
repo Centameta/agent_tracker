@@ -775,10 +775,13 @@ Injected every session from `/opt/data/memories/`:
   a dirty tree when creating a branch; `--base REF` overrides).
 - Checkpoint with `task_commit.sh checkpoint <repo> "<msg>"`; push with
   `task_commit.sh push <repo>` (refuses `main`/`master`).
-- `agent_tracker` pre-commit hooks run on commit (shellcheck, shfmt,
-  actionlint, py_compile, JSON validity, whitespace/EOF, cargo-fmt).
+- `agent_tracker` pre-commit hooks run on commit (Betterleaks on staged
+  changes, shellcheck, shfmt, actionlint, py_compile, JSON validity,
+  whitespace/EOF, cargo-fmt). The Betterleaks hook scans the Git index even
+  with `pre-commit run --all-files`. For a full helpers scan, run
+  `betterleaks dir --no-banner --redact --exit-code 1 helpers/`.
 - **Merge gate is the local check run on `HEAD`**, not GitHub CI:
-  - `agent_tracker`: `python3 -m pytest helpers/scripts/tests -q`,
+  - `agent_tracker` (agent-dev image): `dev-python -m pytest helpers/scripts/tests -q`,
     `validate_repo.py`, shellcheck/shfmt/actionlint/py_compile, plus the new
     script's `--dry-run`/`--help` for Drive/board scripts.
   - `nixy-edge`: `ci_local.sh --repo <worktree> --keep-going` (fmt, clippy,
@@ -790,7 +793,11 @@ Injected every session from `/opt/data/memories/`:
     HTML balance, CSS brace count, serve + check at 1440/390 px, `curl` hrefs.
 - Record exact commands, pass/fail counts, and untested checks in the PR
   comment before merging.
-- **Standing approval** for Centameta repos: Hermes reviews, verifies, and
+- The `Validate helpers` PR workflow runs the helper tests and scans `helpers/`
+  in an offline agent-dev container, separate from the control-plane workflow.
+  It does not check live Kanban task-close reports or production integrations.
+- **Standing approval** for Centameta repos, including changes to
+  `agent_tracker/helpers/scripts/`: Hermes reviews, verifies, and
   merges its own PRs once local checks pass (`gh pr merge <n> -R
   Centameta/<repo> --merge --delete-branch`). Any other protected-branch merge
   needs explicit approval. A check that actually ran and is red blocks merge;
