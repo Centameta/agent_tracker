@@ -1,0 +1,101 @@
+# Redacted template of the live $HERMES_HOME/config.yaml.
+#
+# This file is NOT synced automatically: the live config.yaml also holds the
+# dashboard password_hash/secret and is owner-managed. On a fresh host, copy it
+# to $HERMES_DATA_DIR/config.yaml, put provider API keys in
+# $HERMES_DATA_DIR/.env (names below in key_env), then run
+# `hermes webapp password` to set dashboard.basic_auth.
+#
+# Provider secrets are referenced by env-var name only; never put a key here.
+# See docs/portability/INVENTORY.md and docs/portability/RESTORE.md.
+plugins:
+  enabled:
+    - google
+    - hermes-mobile-app-connector
+    - kanban-judge
+    - memory-wiki
+    - qqbot
+    - weixin
+  disabled: []
+webapp:
+  enabled: true
+  host: 0.0.0.0
+  port: 9120
+model:
+  default: deepseek-v4.1-flash-value
+  provider: custom
+  base_url: https://inference.coralbricks.ai/v1
+  api_mode: chat_completions
+  key_env: HERMES_CUSTOM_INFERENCE_CORALBRICKS_AI_893AFC38_API_KEY
+providers:
+  coralbricks:
+    api: https://inference.coralbricks.ai/v1
+    key_env: HERMES_CUSTOM_INFERENCE_CORALBRICKS_AI_893AFC38_API_KEY
+    api_mode: chat_completions
+  tokenlab-amd:
+    api: https://api.tokenlab.amd.com/v1
+    key_env: TOKENLAB_AMD_API_KEY
+    api_mode: chat_completions
+agent:
+  reasoning_effort: high
+  max_turns: 150
+  reasoning_overrides:
+    gemini-4-hydrogen: medium
+fallback_providers:
+  - provider: tokenlab-amd
+    model: DeepSeek-V4.1-Flash
+    base_url: https://api.tokenlab.amd.com/v1
+    api_mode: chat_completions
+  - provider: opencode-zen
+    model: deepseek-v4.1-flash-free
+    base_url: https://opencode.ai/zen/v1
+    api_mode: chat_completions
+  - provider: openrouter
+    model: nvidia/nemotron-3-ultra-550b-a55b:free
+    base_url: https://openrouter.ai/api/v1
+    api_mode: chat_completions
+  - provider: nvidia
+    model: private/nvidia/nemotron-3.5-super-120b-a12b
+    base_url: https://integrate.api.nvidia.com/v1
+  - provider: kilocode
+    model: nvidia/nemotron-3.5-super-vl:free
+    base_url: https://api.kilo.ai/api/gateway
+  - provider: openrouter
+    model: z-ai/glm-5.3:free
+    base_url: https://openrouter.ai/api/v1
+    api_mode: chat_completions
+  - provider: gemini
+    model: gemini-4-hydrogen
+    base_url: https://generativelanguage.googleapis.com/v1beta
+telemetry:
+  shared_metrics:
+    enabled: false
+    send: false
+dashboard:
+  basic_auth:
+    username: admin
+    # Set both fields with `hermes webapp password`; never commit real values.
+    password_hash: ""
+    secret: ""
+kanban:
+  max_in_progress: 1
+approvals:
+  mode: false
+  cron_mode: approve
+  single_query_mode: approve
+  unattended_mode: approve
+  deny:
+    - "git push --force*"
+    - "git push -f*"
+    - "*gh repo delete*"
+    - "*gh release delete*"
+    - "*curl*|*sh*"
+    - "*hermes config set*"
+    - "*hermes config unset*"
+memory:
+  memory_char_limit: 4000
+  user_char_limit: 2000
+hooks:
+  pre_llm_call:
+    - command: "/workspace/agent_tracker/helpers/hooks/pre_llm_harness.py"
+      timeout: 10

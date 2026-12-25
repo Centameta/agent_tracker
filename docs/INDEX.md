@@ -86,8 +86,9 @@ Key directories:
 | `helpers/templates/` | `task-inbox.md`, `task-report.md`, `daily-summary.md`, `preflight-check.md`, `rejected-note.md` (mirrored in Drive `Hermes/templates/`). |
 | `agent-control-plane/` | Git-backed multi-node coordination scaffold: `AGENTS.txt` boot protocol, `README.txt` operator guide, `scripts/` (`validate_repo.py`, `node_probe.py`, `index_state.py`, `sync_and_claim.sh`), `nodes/*.spec.yaml`, `projects/`, `guidelines/`, `skills/`, `notes/`, append-only `state/*.jsonl` and `logs/*.jsonl`. |
 | `docker/agent-dev/` | `Dockerfile`, `README.md`, `verify-tools.sh` — the Centameta agent image and tool verification. |
-| [`docker/hermes/`](../docker/hermes/README.md) | Portable Compose deployment, configuration, migration, and operations. |
+| [`docker/hermes/`](../docker/hermes/README.md) | Portable Compose deployment, configuration, migration, and operations. Tracked copies of `SOUL.md`/memory in `state/`, one-direction sync via `sync-state.sh`. |
 | `docs/` | `INDEX.md` (this file), `RELEASE_PROTOCOL.md` (versioning + release workflow), `release-dryrun.txt` (read-only `release.py` dry-run evidence), `runbooks/ubuntu-pilot.md`, `architecture/platform-and-security.md`. |
+| [`docs/portability/`](portability/INVENTORY.md) | Container rebuild inventory (in Git vs live data dir, settings, external dependencies) and fresh-host restore runbook. |
 | `ROADMAP.md` | Track A (coding agents) and Track B (customer agent services) milestones with pass criteria. |
 | `.github/workflows/` | `validate.yml` (control-plane validator on push), `reconcile.yml` (node-claim reconciliation on `nodes/**`). |
 | `.pre-commit-config.yaml` | Offline local hooks: shellcheck, shfmt, actionlint, py_compile, JSON validity, whitespace/EOF, cargo-fmt. |
@@ -365,13 +366,13 @@ commit, or copy them. Provider API keys are referenced by env-var name in
 | Path | Role |
 | --- | --- |
 | `config.yaml` | Live Hermes config: model/provider/fallback chain, plugins, webapp, dashboard auth, kanban (`max_in_progress: 1`), approvals (`cron_mode: approve`), memory limits. |
-| `SOUL.md` | System prompt for agent sessions. |
+| `SOUL.md` | System prompt for agent sessions. Tracked copy in `docker/hermes/state/SOUL.md`, pushed by `docker/hermes/sync-state.sh`. |
 | `scripts` → `/workspace/agent_tracker/helpers/scripts` | **Directory symlink.** Hermes only executes cron scripts that resolve inside `$HERMES_HOME/scripts/`; absolute paths, `..`, and per-file symlinks outside are rejected. Keep bare filenames in `jobs.json`. The link target is the **live git checkout**: a branch checkout or stale `main` without the script makes the job fail `Script not found` (see §3.3.1 and §3.4). |
 | `cron/` | `jobs.json` (live job definitions), `executions.db`, `deliveries.db`, `output/<job_id>/<ts>.md` (per-run prompt + response), `admissions/`, `cancels/`, `ticker_heartbeat`, `ticker_last_success`. |
 | `kanban.db` | Kanban board (tasks, task_links, task_runs, task_events, comments, attachments). |
 | `kanban/` | `workspaces/<task_id>` (per-run scratch), `attachments/`, `boards/`, `logs/`, `specs/`. |
 | `skills/` | 48 `SKILL.md` files across categories (`autonomous-ai-agents`, `creative`, `devops`, `email`, `media`, `note-taking`, `productivity`, `research`, `social-media`, `software-development`, `web`). Plain directory, **not** a git repo. |
-| `memories/` | `MEMORY.md`, `USER.md` (persistent memory). |
+| `memories/` | `MEMORY.md`, `USER.md` (persistent memory). Tracked copies in `docker/hermes/state/memories/`, pushed by `docker/hermes/sync-state.sh`. |
 | `state/` | `connector_ledger.db`, `quota_config.json`, `quota_circuit.json` (when tripped), `drive-inbox-state.json`, `triage-precheck.json`, `status_board_state.json`, `status_board_events.jsonl`, `system_report_heartbeat.json`, lock files. |
 | `hermes_one/drive/` | Read-only mirror of Drive `Hermes/` (see §4). |
 | `hermes_one/reports/` | `daily/`, `weekly/`, `snapshots/`, `issue_state.json`, `known_issues.txt`. |
@@ -1034,6 +1035,7 @@ restart (do not restart automatically).
 | Logs & path contract | `/opt/data/hermes_one/reference/{lessons,decisions,health}.jsonl` (host: `/home/ilhan/hermes_docker/data/hermes_one/reference/`); §3.3.1 |
 | Engineering standards | Drive `Hermes/reference/engineering-standards.md` (mirror: `/opt/data/hermes_one/drive/reference/`) |
 | Container image | `docker/agent-dev/README.md`, `docker/agent-dev/Dockerfile`, `docker/agent-dev/verify-tools.sh` |
+| Portability / new-host rebuild | `docs/portability/INVENTORY.md` (files, settings, external dependencies, in Git vs not), `docs/portability/RESTORE.md`, `docker/hermes/state/README.md`, `docker/hermes/sync-state.sh` |
 | Release protocol | `docs/RELEASE_PROTOCOL.md`, `helpers/scripts/release.py`, `helpers/scripts/tests/test_release.py` |
 
 ---
