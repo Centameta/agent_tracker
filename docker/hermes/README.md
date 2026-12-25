@@ -123,6 +123,24 @@ Keep the loopback binding. If administering a remote host, use an SSH tunnel
 or an appropriately authenticated private access layer rather than publishing
 the dashboard to the internet.
 
+## Tracked agent state and sync
+
+`SOUL.md` and the memory files define agent behavior but live in the data
+directory. Tracked copies are kept in [`state/`](state/README.md) and pushed
+one-direction (repo → container) so the two cannot drift apart:
+
+```sh
+bash docker/hermes/sync-state.sh --check   # exit 1 when the container differs
+bash docker/hermes/sync-state.sh --dry-run # show what would change
+bash docker/hermes/sync-state.sh           # copy tracked files into $HERMES_HOME
+```
+
+`state/config.example.yaml` is a redacted template of `config.yaml` (dashboard
+auth blanked); it is not synced automatically. The full file/setting/dependency
+inventory and fresh-host steps are in
+[`docs/portability/INVENTORY.md`](../../docs/portability/INVENTORY.md) and
+[`docs/portability/RESTORE.md`](../../docs/portability/RESTORE.md).
+
 ## Move or recover an existing installation
 
 1. Stop the old gateway for a consistent backup. Back up the entire Hermes
@@ -163,3 +181,23 @@ The default Hermes base is pinned by digest. To upgrade, set
 `HERMES_BASE_IMAGE` to the new digest, back up live data, and test the build and
 gateway on a separate project, port, and data directory before rollout.
 Keep the prior image tag and data backup for rollback.
+
+## Runtime patches (usage-audit fallback fields)
+
+The daily system report counts model fallbacks from `cron/usage_audit.jsonl`. The
+scheduler records the primary model only, so the collector reads optional
+`fallbacks` (count) and `fallback_model` fields from each row and falls back to
+its old model-mix heuristic when they are absent. `/opt/hermes` is read-only in
+the container, so the scheduler/agent side is kept as patch files applied at
+image build time:
+
+```sh
+cd /opt/hermes
+patch -p1 < /workspace/agent_tracker/docker/hermes/patches/0001-fallback-counter.patch
+patch -p1 < /workspace/agent_tracker/docker/hermes/patches/0002-usage-audit-fallbacks.patch
+patch -p1 < /workspace/agent_tracker/docker/hermes/patches/0003-wire-agent-into-audit.patch
+```
+
+The patches add a per-fire `_provider_fallback_count` on the agent, write
+`fallbacks` and `fallback_model` into each `usage_audit.jsonl` row, and pass the
+agent into `_FireAudit`. Re-verify against the new base digest when upgrading.

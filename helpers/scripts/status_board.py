@@ -62,6 +62,9 @@ COLORS = {"blue": "🟦", "green": "🟩", "yellow": "🟨", "red": "🟥"}
 RANK = {"blue": 0, "green": 1, "yellow": 2, "red": 3}
 REPOS = ("agent_tracker", "nixy-edge", "centameta.com", "labwired")
 AGE_BUCKETS = (24, 48, 72)
+# a job whose scheduler-declared next_run_at is this far in the past, with no
+# execution since, counts as a missed tick.
+MISSED_GRACE_S = 900
 
 # lock files that stay on disk after a clean release (flock) — only a live,
 # over-age holder counts as a stale lock.
@@ -222,7 +225,24 @@ def gather_cron(now: datetime, state_dir: Optional[Path] = None) -> dict[str, An
             jobs = []
         out["job_names"] = {str(j.get("id")): str(j.get("name") or "") for j in jobs if isinstance(j, dict)}
         enabled = {j["id"]: j for j in jobs if j.get("enabled", True) and not j.get("paused_at")}
-        for job_id in enabled:
+        for job_id, job in enabled.items():
+            last_any = con.execute(
+                "select max(claimed_at) from executions where job_id=?", (job_id,)).fetchone()[0]
+            last_dt = _parse_dt(last_any) if last_any else None
+            # Preferred check: the scheduler's own next_run_at. A median of past
+            # execution gaps lies for a schedule that just changed (e.g. 2-hourly
+            # -> daily), flagging a healthy daily job as missed all day.
+            due_dt = _parse_dt(job.get("next_run_at"))
+            if due_dt is not None:
+                overdue = (now - due_dt).total_seconds()
+                if overdue > MISSED_GRACE_S and (last_dt is None or last_dt < due_dt):
+                    out["missed"].append({"job_id": str(job_id),
+                                          "last": _iso(last_dt) if last_dt else None,
+                                          "due": _iso(due_dt), "overdue_s": int(overdue)})
+                continue
+        for job_id, job in enabled.items():
+            if _parse_dt(job.get("next_run_at")) is not None:
+                continue
             rows = [r[0] for r in con.execute(
                 "select claimed_at from executions where job_id=? and status='completed' "
                 "order by claimed_at desc limit 6", (job_id,))]
@@ -413,9 +433,16 @@ def evaluate(now: datetime, quota: dict[str, Any], cron: dict[str, Any],
                            detail="stale run lock",
                            lines=[f"path={STATE_DIR / lock_name} · {lock}"]))
     for m in cron.get("missed") or []:
-        items.append(_item("yellow", "CRON", "MISSED", f"{m['job_id']} · last {m['last']}",
-                           fp=f"CRON:MISSED:{m['job_id']}", detail=f"expected every {m['interval_s']}s",
-                           lines=[f"last={m['last']} · expected every {m['interval_s']}s"]))
+        if m.get("due"):
+            overdue_m = int((m.get("overdue_s") or 0) // 60)
+            detail = f"due {m['due']} · overdue {overdue_m}m"
+            miss_lines = [f"last={(m.get('last') or 'never')} · due={m['due']} · overdue {overdue_m}m"]
+        else:
+            detail = f"expected every {m['interval_s']}s"
+            miss_lines = [f"last={m['last']} · expected every {m['interval_s']}s"]
+        items.append(_item("yellow", "CRON", "MISSED",
+                           f"{m['job_id']} · last {m.get('last') or 'never'}",
+                           fp=f"CRON:MISSED:{m['job_id']}", detail=detail, lines=miss_lines))
 
     # ---- BOARD
     if board.get("blocked"):

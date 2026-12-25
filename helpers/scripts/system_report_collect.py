@@ -628,6 +628,7 @@ def collect_tokens(day: str) -> dict[str, Any]:
         "provider_errors": 0,
         "provider_429": 0,
         "model_fallbacks": 0,
+        "fallbacks": 0,
         "avg_duration_ms": None,
         "models": {},
         "per_job": [],
@@ -638,6 +639,7 @@ def collect_tokens(day: str) -> dict[str, Any]:
         return out
     per_job: dict[str, dict[str, Any]] = {}
     durations: list[int] = []
+    has_fallback_field = False
     models: Counter = Counter()
     errors: list[str] = []
     try:
@@ -659,6 +661,7 @@ def collect_tokens(day: str) -> dict[str, Any]:
             "job_id": job_id, "job_name": jobs.get(job_id, job_id), "runs": 0,
             "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0,
             "silent_runs": 0, "errors": 0, "provider_429": 0, "models": {},
+            "fallbacks": 0, "fallback_models": {},
         })
         prompt = int(row.get("prompt_tokens") or 0)
         completion = int(row.get("completion_tokens") or 0)
@@ -677,6 +680,16 @@ def collect_tokens(day: str) -> dict[str, Any]:
         model = str(row.get("model") or "unknown")
         entry["models"][model] = entry["models"].get(model, 0) + 1
         models[model] += 1
+        # Fallback activations are recorded per fire by the scheduler (usage_audit.fallbacks);
+        # older rows without the field fall back to the model-mix heuristic below.
+        if "fallbacks" in row:
+            has_fallback_field = True
+            fb = int(row.get("fallbacks") or 0)
+            entry["fallbacks"] += fb
+            out["fallbacks"] += fb
+            fb_model = row.get("fallback_model")
+            if fb_model:
+                entry["fallback_models"][str(fb_model)] = entry["fallback_models"].get(str(fb_model), 0) + 1
         duration = int(row.get("duration_ms") or 0)
         if duration > 0:
             durations.append(duration)
@@ -691,11 +704,13 @@ def collect_tokens(day: str) -> dict[str, Any]:
             errors.append(_short(err, 90))
     for entry in per_job.values():
         counts = entry["models"]
-        if counts:
+        if has_fallback_field:
+            entry["model_fallbacks"] = entry["fallbacks"]
+        elif counts:
             entry["model_fallbacks"] = entry["runs"] - max(counts.values())
-            out["model_fallbacks"] += entry["model_fallbacks"]
         else:
             entry["model_fallbacks"] = 0
+        out["model_fallbacks"] += entry["model_fallbacks"]
     out["per_job"] = sorted(per_job.values(), key=lambda e: (-e["total_tokens"], e["job_id"]))
     out["models"] = dict(models)
     if out["runs"]:

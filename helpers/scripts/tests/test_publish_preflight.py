@@ -60,6 +60,9 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(pp, "LOG_FILE", tmp_path / "preflight_publish.log")
     monkeypatch.setattr(pp, "PREFLIGHT_LOCK", tmp_path / "preflight.lock")
     monkeypatch.setattr(pp.subprocess, "run", lambda *a, **k: FakeProc())
+    # report_delta.publish_report talks to Drive; keep tests offline and deterministic.
+    monkeypatch.setattr(pp.report_delta, "publish_report",
+                        lambda *a, **k: {"baseline": "2026-12-20"})
     return state, tmp_path
 
 
@@ -120,3 +123,43 @@ def test_create_path_single_write_single_readback(isolated, monkeypatch, capsys)
     assert len(creates) == 1
     log_text = (tmp_path / "preflight_publish.log").read_text()
     assert "action=created" in log_text
+
+
+def test_delta_publish_retries_once_then_exits_nonzero(isolated, monkeypatch):
+    state, tmp_path = isolated
+    monkeypatch.setattr(pp, "DELTA_RETRY_DELAY_S", 0)
+    attempts = []
+
+    def failing(*a, **k):
+        attempts.append(1)
+        raise RuntimeError("connector service busy")
+
+    monkeypatch.setattr(pp.report_delta, "publish_report", failing)
+    rc = pp.main(["--script", "/bin/true"])
+    assert rc == 2
+    assert len(attempts) == 2
+    # The main kanban-reports preflight-check.md is uploaded once, never re-published.
+    creates = [c for c in state["calls"] if c[0].endswith(("CREATE_FILE_FROM_TEXT", "EDIT_FILE"))]
+    assert len(creates) == 1
+    log_text = (tmp_path / "preflight_publish.log").read_text()
+    assert "status=delta_publish_failed" in log_text
+    assert "attempts=2" in log_text
+
+
+def test_delta_publish_retry_succeeds(isolated, monkeypatch):
+    state, tmp_path = isolated
+    monkeypatch.setattr(pp, "DELTA_RETRY_DELAY_S", 0)
+    attempts = []
+
+    def flaky(*a, **k):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise RuntimeError("connector service busy")
+        return {"baseline": "2026-12-20"}
+
+    monkeypatch.setattr(pp.report_delta, "publish_report", flaky)
+    rc = pp.main(["--script", "/bin/true"])
+    assert rc == 0
+    assert len(attempts) == 2
+    log_text = (tmp_path / "preflight_publish.log").read_text()
+    assert "status=ok" in log_text
