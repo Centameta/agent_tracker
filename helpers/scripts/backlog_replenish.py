@@ -15,9 +15,14 @@ sit idle; this helper turns an idle board into a replenishment pass:
 3. **Selection** -- build ranked candidates (open PR review/merge, open
    issues, actionable report follow-ups from ``Found, not fixed``, roadmap
    milestones), drop blocked and duplicate candidates, and select the single
-   highest-priority unblocked single-session task. PR candidates whose diff
-   touches ``helpers/scripts/``, ``cron/`` or live config are review-only
-   (merging needs explicit user approval under the standing merge policy).
+   highest-priority unblocked single-session task. Open PR candidates --
+   including diffs under ``helpers/scripts/``, ``cron/`` and
+   ``helpers/config/`` -- are merge-eligible once local checks pass on HEAD
+   (record exact commands, pass/fail counts and untested checks in the PR
+   comment; never merge over a check that actually ran and failed; GitHub CI
+   is not a merge gate). Live-config drift baselines (``config.yaml``,
+   ``cron/jobs.json``, ``SOUL.md``) are flagged for approval and never
+   modified live.
 4. **Draft** -- render the card body strictly from
    ``helpers/templates/task-inbox.md`` and validate it with the shared
    task-inbox parser before anything is queued.
@@ -176,10 +181,16 @@ _REPORT_ACTIONABLE_RE = re.compile(
     r")\b"
 )
 
-# Standing merge policy: diffs touching the live cron tree or live config need
-# explicit user approval before merge.
-_MERGE_APPROVAL_PREFIXES = ("helpers/scripts/", "cron/", "helpers/config/")
-_MERGE_APPROVAL_FILES = {".pre-commit-config.yaml", "helpers/tools/wrappers.json"}
+# Standing merge policy (SOUL.md): verified, reviewed PRs in Centameta repos,
+# including changes under helpers/scripts/, cron/ and helpers/config/, are
+# merge-eligible once local checks pass on HEAD. Live-config files are drift
+# baselines: flag them for approval, never modify live config from a card.
+_LIVE_CONFIG_PATHS = {
+    "config.yaml",
+    "cron/jobs.json",
+    "SOUL.md",
+    "docker/hermes/state/SOUL.md",
+}
 
 # --------------------------------------------------------------------------- utils
 
@@ -514,16 +525,12 @@ def gh_call(args: list[str], runner: Optional[Callable[[list[str]], Any]] = None
     return json.loads(proc.stdout or "[]")
 
 
-def requires_merge_approval(path: str) -> bool:
-    """True when a PR path is under the user-approval merge policy."""
+def is_live_config_path(path: str) -> bool:
+    """True when a PR path is a live-config drift baseline (flag for approval)."""
     p = str(path or "").strip()
     if p.startswith("./"):
         p = p[2:]
-    if not p:
-        return False
-    if p in _MERGE_APPROVAL_FILES:
-        return True
-    return any(p == pref.rstrip("/") or p.startswith(pref) for pref in _MERGE_APPROVAL_PREFIXES)
+    return p in _LIVE_CONFIG_PATHS
 
 
 def collect_open_prs(
@@ -552,7 +559,7 @@ def collect_open_prs(
                 path = entry.get("path") if isinstance(entry, dict) else entry
                 if path:
                     files.append(str(path))
-            approval_paths = sorted({f for f in files if requires_merge_approval(f)})
+            live_config_paths = sorted({f for f in files if is_live_config_path(f)})
             out.append(
                 {
                     "repo": repo,
@@ -563,7 +570,7 @@ def collect_open_prs(
                     "mergeable": pr.get("mergeable") or "",
                     "failing_checks": failing,
                     "files": files,
-                    "approval_paths": approval_paths,
+                    "live_config_paths": live_config_paths,
                 }
             )
     return out
@@ -776,40 +783,30 @@ def build_candidates(signals: dict[str, Any]) -> list[dict[str, Any]]:
         repo = pr["repo"]
         num = pr["number"]
         review = pr.get("review") or "no review yet"
-        checks = "local checks still required" if not pr.get("failing_checks") else "a check is currently red"
-        approval_paths = [str(p) for p in (pr.get("approval_paths") or [])]
-        if approval_paths:
-            listed = ", ".join(f"`{p}`" for p in approval_paths[:4])
-            if len(approval_paths) > 4:
-                listed += f" (+{len(approval_paths) - 4} more)"
-            out.append(
-                candidate(
-                    source="pr",
-                    source_id=f"{repo}#{num}",
-                    title=f"Review PR #{num} in {repo} (user approval before merge): {_short(pr['title'], 56)}",
-                    repo=repo,
-                    priority="high",
-                    description=(
-                        f"PR #{num} ({pr.get('head') or 'branch'}) is open in {ORG}/{repo} "
-                        f"with {review}: \"{pr['title']}\". Review the diff and run the repo's "
-                        f"local checks on HEAD. The diff touches live paths ({listed}) that "
-                        "need explicit user approval before merge under the standing merge "
-                        "policy: post the review verdict and request approval instead of merging."
-                    ),
-                    acceptance_criteria=[
-                        f"Read the full diff of {ORG}/{repo} PR #{num} and confirm it matches its card",
-                        "Run the repo's local checks on HEAD and record exact pass/fail counts",
-                        f"Do not merge PR #{num} in this task: the diff touches live paths ({listed}); post the review verdict and request user approval before merge",
-                    ],
-                    out_of_scope=[
-                        f"Do not merge PR #{num} without explicit user approval (touches {listed})",
-                        f"Do not modify repos other than {repo}",
-                    ],
-                    idempotency_key=f"replenish-pr-{slugify(repo)}-{num}",
-                    score=100,
-                )
+        checks = (
+            "local checks still required"
+            if not pr.get("failing_checks")
+            else "a GitHub check is currently red; local checks on HEAD decide the merge"
+        )
+        live_paths = [str(p) for p in (pr.get("live_config_paths") or [])]
+        live_sentence = ""
+        live_criteria: list[str] = []
+        live_out_of_scope: list[str] = []
+        if live_paths:
+            listed = ", ".join(f"`{p}`" for p in live_paths[:4])
+            if len(live_paths) > 4:
+                listed += f" (+{len(live_paths) - 4} more)"
+            live_sentence = (
+                f" The diff touches live-config drift baselines ({listed}): "
+                "flag for approval; do not modify live config."
             )
-            continue
+            live_criteria = [
+                f"Live-config drift baselines ({listed}) flagged for approval; "
+                "do not modify live config from this task"
+            ]
+            live_out_of_scope = [
+                f"Do not modify live config ({listed}); flag for approval instead"
+            ]
         out.append(
             candidate(
                 source="pr",
@@ -820,16 +817,21 @@ def build_candidates(signals: dict[str, Any]) -> list[dict[str, Any]]:
                 description=(
                     f"PR #{num} ({pr.get('head') or 'branch'}) is open in {ORG}/{repo} "
                     f"with {review}: \"{pr['title']}\". Review the diff, run the repo's local "
-                    f"checks on HEAD, and merge it when verified ({checks})."
+                    f"checks on HEAD, and merge it when verified ({checks}).{live_sentence}"
                 ),
                 acceptance_criteria=[
                     f"Read the full diff of {ORG}/{repo} PR #{num} and confirm it matches its card",
-                    "Run the repo's local checks on HEAD and record exact pass/fail counts",
-                    f"Merge PR #{num} with the repo's merge method and verify the change on origin/main — only after confirming the diff does not touch helpers/scripts/, cron/, or live config; if it does, stop and request user approval instead",
+                    "Local-check merge gate: merge only after local checks pass on HEAD; "
+                    "record exact commands, pass/fail counts and untested checks in the PR "
+                    "comment; never merge over a check that actually ran and failed; "
+                    "GitHub CI is not a merge gate",
+                    f"Merge PR #{num} with the repo's merge method and verify the change on origin/main",
+                    *live_criteria,
                 ],
                 out_of_scope=[
-                    "Do not merge over a red local check",
-                    "Do not merge without user approval if the diff touches helpers/scripts/, cron/, or live config",
+                    "Do not merge over a check that actually ran and failed",
+                    "Do not treat GitHub CI as a merge gate",
+                    *live_out_of_scope,
                     f"Do not modify repos other than {repo}",
                 ],
                 idempotency_key=f"replenish-pr-{slugify(repo)}-{num}",
@@ -1478,6 +1480,7 @@ def self_test() -> int:
                         "reviewDecision": "",
                         "mergeable": "MERGEABLE",
                         "statusCheckRollup": [],
+                        "files": [{"path": "helpers/scripts/backlog_replenish.py"}],
                     }
                 ]
             return []
@@ -1508,7 +1511,12 @@ def self_test() -> int:
         check("idle detection on empty board", dry["idle"] is True and dry["action"] == "would_queue", json.dumps(dry))
         check("selects highest-priority candidate", (dry.get("candidate") or {}).get("source") == "pr", json.dumps(dry.get("candidate")))
         check("rendered body validates", not validate_task_body(dry.get("body") or ""), "; ".join(validate_task_body(dry.get("body") or "")))
-        check("PR body carries merge-approval gate", "user approval" in (dry.get("body") or ""))
+        check(
+            "PR body carries merge policy gate",
+            "merge only after local checks pass on HEAD" in (dry.get("body") or "")
+            and "GitHub CI is not a merge gate" in (dry.get("body") or ""),
+            dry.get("body") or "",
+        )
         check("dry-run leaves board untouched", read_board(db)["counts"] == {}, str(read_board(db)["counts"]))
 
         # 2) apply queues exactly one valid ready card

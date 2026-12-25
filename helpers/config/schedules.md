@@ -155,6 +155,13 @@ between ticks.
     `/opt/data/hermes_one/logs/backlog_replenish.log`; no LLM/Drive calls
     (only `gh pr list` / `gh issue list` while idle, skipped with
     `--no-github`).
+  - Open PR candidates (including diffs under `helpers/scripts/`, `cron/` and
+    `helpers/config/`) are normal merge-eligible cards: merge only after local
+    checks pass on HEAD; record exact commands, pass/fail counts and untested
+    checks in the PR comment; never merge over a check that actually ran and
+    failed; GitHub CI is not a merge gate. Live-config drift baselines
+    (`config.yaml`, `cron/jobs.json`, `SOUL.md`) are flagged for approval and
+    never modified live.
   - Wire with:
     `hermes cron create "* * * * *" --name "Kanban idle replenish" --script backlog_replenish.py --deliver local --timezone UTC`
     (the default run queues; `--dry-run --show-body` previews, `--self-test`

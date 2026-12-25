@@ -200,7 +200,7 @@
       "kind": "script",
       "path": "helpers/scripts/backlog_replenish.py",
       "runtime": "python3",
-      "purpose": "Idle Kanban sweep replenishment: when ready == 0 and running == 0, inspect roadmap milestones, recent kanban-reports, open PRs/issues and active products, then queue one template-valid ready/default next task with dedupe and human-blocker guardrails.",
+      "purpose": "Idle Kanban sweep replenishment: when ready == 0 and running == 0, inspect roadmap milestones, recent kanban-reports, open PRs/issues and active products, then queue one template-valid ready/default next task with dedupe and human-blocker guardrails. Open PR candidates (including diffs under helpers/scripts/, cron/ and helpers/config/) are merge-eligible once local checks pass on HEAD (record exact commands, pass/fail counts and untested checks in the PR comment; never merge over a check that actually ran and failed; GitHub CI is not a merge gate); live-config drift baselines (config.yaml, cron/jobs.json, SOUL.md) are flagged for approval and never modified live.",
       "invocation": "python3 helpers/scripts/backlog_replenish.py [--dry-run] [--show-body] [--no-github] [--self-test]",
       "read_only_remote": false,
       "writes": [
