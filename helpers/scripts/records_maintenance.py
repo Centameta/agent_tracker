@@ -52,8 +52,12 @@ if str(SCRIPT_DIR) not in sys.path:
 import decisions_validate as dv  # noqa: E402
 import health_validate as hv  # noqa: E402
 import lessons_validate as lv  # noqa: E402
+from drive_common import RunLock  # noqa: E402
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
+
+ENV_LOCK = "RECORDS_MAINTENANCE_LOCK"
+DEFAULT_LOCK_PATH = "/opt/data/state/records-maintenance.lock"
 
 ENV_REFERENCE_DIR = "RECORDS_REFERENCE_DIR"
 DEFAULT_REFERENCE_DIR = "/opt/data/hermes_one/reference"
@@ -734,6 +738,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--reference-doc-dir", action="append", help="markdown reference folder to check (repeatable; replaces defaults)")
     parser.add_argument("--reports-dir", help=f"report output folder (default: ${ENV_REPORTS_DIR} or {DEFAULT_REPORTS_DIR})")
     parser.add_argument("--backup-dir", help=f"pre-change backup folder (default: ${ENV_BACKUP_DIR} or {DEFAULT_BACKUP_DIR})")
+    parser.add_argument("--lock", default=os.environ.get(ENV_LOCK, DEFAULT_LOCK_PATH),
+                        help=f"run-lock file (default: ${ENV_LOCK} or {DEFAULT_LOCK_PATH})")
     parser.add_argument("--date", type=dt.date.fromisoformat, help="run date YYYY-MM-DD (default: today, UTC)")
     parser.add_argument("--stale-days", type=int, default=DEFAULT_STALE_DAYS, help=f"stale threshold in days (default: {DEFAULT_STALE_DAYS})")
     parser.add_argument("--dry-run", action="store_true", help="check and print the report without writing anything")
@@ -745,11 +751,18 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
+    lock = RunLock(args.lock, stale_min=25)
+    if not lock.acquire():
+        print("records-maintenance: another run holds the lock; exiting cleanly (status=locked)")
+        return 0
     try:
-        code, result = run_maintenance(args)
-    except OSError as exc:
-        print(f"records-maintenance: {exc}", file=sys.stderr)
-        return 2
+        try:
+            code, result = run_maintenance(args)
+        except OSError as exc:
+            print(f"records-maintenance: {exc}", file=sys.stderr)
+            return 2
+    finally:
+        lock.release()
     if args.json:
         print(json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False))
     else:

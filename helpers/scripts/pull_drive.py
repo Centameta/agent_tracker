@@ -16,6 +16,10 @@ CLI:
   pull_drive.py                  normal sync run (cron)
   pull_drive.py --prune-dry-run  report local mirror files missing on Drive.
                                 No deletions are ever made automatically.
+  pull_drive.py --baseline       one-off backfill: download Drive files known from
+                                state['drive_paths'] that are missing from
+                                state['files'] (scoped by --baseline-include,
+                                default reports/, logs/, gemini-prompt.md).
 
 State: /opt/data/hermes_one/state/pull_drive_state.json  (atomic: tmp + rename)
 Log:   /opt/data/hermes_one/logs/pull_drive.log
@@ -62,6 +66,8 @@ FOLDER_REFRESH_HOURS = int(os.environ.get("PULL_DRIVE_FOLDER_REFRESH_HOURS", "16
 PAGE_SIZE = int(os.environ.get("PULL_DRIVE_PAGE_SIZE", "1000"))
 PENDING_PREFIX = "kanban-inbox/pending/"
 FOLDER_MIME = "application/vnd.google-apps.folder"
+# --baseline default scope: active report/log paths that predate the change-feed baseline.
+BASELINE_INCLUDES = ("reports/", "logs/", "gemini-prompt.md")
 
 # Google Workspace mime types we can export to plain text: mime -> (export mime, extension).
 WORKSPACE_EXPORTS = {
@@ -323,7 +329,10 @@ def process_change(
         stats["unresolved"] += 1
         return "unresolved"
     if mime == FOLDER_MIME:
-        folders[file_id] = {"name": name, "parent_id": parents[0] if parents else None}
+        existing = folders.get(file_id) if isinstance(folders.get(file_id), dict) else {}
+        # A change-feed entry can omit `parents`; never overwrite a known parent with None.
+        parent = parents[0] if parents else existing.get("parent_id")
+        folders[file_id] = {"name": name or existing.get("name"), "parent_id": parent}
         stats["skipped_folder"] += 1
         return "skipped_folder"
     if trashed:
@@ -452,6 +461,64 @@ def run_fallback_mode(counter: ApiCounter, state: dict[str, Any], stats: dict[st
     save_state(state)
 
 
+def _baseline_mime(rel: str) -> str:
+    suffix = Path(rel).suffix.lower()
+    return {".md": "text/markdown", ".jsonl": "application/json", ".json": "application/json"}.get(
+        suffix, "application/octet-stream")
+
+
+def run_baseline_mode(counter: ApiCounter, state: dict[str, Any], stats: dict[str, int],
+                      includes: tuple[str, ...] = BASELINE_INCLUDES) -> None:
+    """One-off backfill for Drive files that predate the change-feed baseline.
+
+    Files created before the state's startPageToken never appear in LIST_CHANGES, so
+    the folder map knows their paths but they were never downloaded. This mode takes
+    candidates from state['drive_paths'] only (no listing call), keeps the ones missing
+    from state['files'] that match ``includes``, and does one DOWNLOAD_FILE per file.
+    """
+    folders = state.get("folders") or {}
+    drive_paths = state.get("drive_paths") or {}
+    files = state.setdefault("files", {})
+    known_by_id: dict[str, str] = {}
+    for rel, bucket in files.items():
+        if isinstance(bucket, dict):
+            for fid in bucket:
+                known_by_id[fid] = rel
+
+    def included(rel: str) -> bool:
+        for inc in includes:
+            if rel == inc or rel.startswith(inc if inc.endswith("/") else inc + "/"):
+                return True
+        return False
+
+    wanted = sorted(
+        (rel, fid) for fid, rel in drive_paths.items()
+        if isinstance(rel, str) and fid not in folders and included(rel)
+        and known_by_id.get(fid) != rel
+    )
+    for rel, fid in wanted:
+        content = _download_file(counter, fid, None)
+        local = TARGET / rel
+        local.parent.mkdir(parents=True, exist_ok=True)
+        local.write_bytes(content)
+        bucket = _entry_bucket(state, rel)
+        bucket[fid] = {
+            "id": fid,
+            "name": Path(rel).name,
+            "local_rel": rel,
+            "local_md5": hashlib.md5(content).hexdigest(),
+            "size": len(content),
+            "mimeType": _baseline_mime(rel),
+            "pulled_at": utcnow(),
+            "baseline": True,
+        }
+        files[rel] = bucket
+        save_state(state)
+        stats["downloaded"] += 1
+        print(f"pull_drive baseline: {rel} ({len(content)} bytes)")
+    print(f"pull_drive baseline: candidates={len(wanted)} downloaded={stats['downloaded']}")
+
+
 # ---------------------------------------------------------------- prune dry-run
 
 def prune_dry_run(
@@ -489,6 +556,10 @@ def prune_dry_run(
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--prune-dry-run", action="store_true", help="report stale/untracked mirror files; delete nothing")
+    ap.add_argument("--baseline", action="store_true",
+                    help="one-off backfill: download drive_paths files missing from state (scoped by --baseline-include)")
+    ap.add_argument("--baseline-include", action="append", default=None,
+                    help="path prefix for --baseline (repeatable; default: reports/, logs/, gemini-prompt.md)")
     args = ap.parse_args()
 
     # Low priority: shed first (SOFT_STOP) while the last 15% is reserved for
@@ -519,18 +590,22 @@ def main() -> int:
 
     try:
         state["last_run_at"] = utcnow()
-        try:
-            run_changes_mode(counter, state, stats)
-        except QuotaBlocked:
-            raise
-        except Exception as exc:  # noqa: BLE001 -- changes API unavailable: fall back to Option B
-            msg = str(exc)
-            code = exc.code if isinstance(exc, ConnectorError) else ""
-            if "429" in f"{code} {msg}" or "401" in f"{code} {msg}" or "403" in f"{code} {msg}":
+        if args.baseline:
+            mode = "baseline"
+            run_baseline_mode(counter, state, stats, tuple(args.baseline_include or BASELINE_INCLUDES))
+        else:
+            try:
+                run_changes_mode(counter, state, stats)
+            except QuotaBlocked:
                 raise
-            stats["fallback"] += 1
-            mode = "fallback"
-            run_fallback_mode(counter, state, stats)
+            except Exception as exc:  # noqa: BLE001 -- changes API unavailable: fall back to Option B
+                msg = str(exc)
+                code = exc.code if isinstance(exc, ConnectorError) else ""
+                if "429" in f"{code} {msg}" or "401" in f"{code} {msg}" or "403" in f"{code} {msg}":
+                    raise
+                stats["fallback"] += 1
+                mode = "fallback"
+                run_fallback_mode(counter, state, stats)
 
         if args.prune_dry_run:
             drive_ids = set(state.get("drive_ids", []))
