@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `docker/hermes/state/memories/USER.md` synced byte-for-byte with the aligned live copy: the standing merge policy now matches `SOUL.md` (autonomous merges of verified, reviewed Centameta PRs including `helpers/scripts/` when local checks pass; approvals deny list unchanged).
 - `inbox_precheck.py` now imports `connect_closing` from `hermes_cli.kanban_db_connect` (with `Path` `KANBAN_DB`) and fails closed when the Kanban lookup fails so Drive files stay pending instead of being treated as new, with offline tests for dispatchable-card creation and lookup failure.
 - Drive cadence reduced (quota budget 1,000 calls/day): cron `f46459e995a7` (`lessons_push.py`) now runs once a day at the end of the day (23:50 UTC) instead of hourly and workers no longer run it per task (the task template keeps lessons/decisions/health logs local until the daily backup); cron `173533a81db1` (`pull_drive.py`) runs daily at 06:15 instead of every 2 h and its folder-map refresh default is now weekly (`PULL_DRIVE_FOLDER_REFRESH_HOURS=168`; new folders are learned from `LIST_CHANGES`); cron `8d548e868aab` (`inbox_precheck.py`) polls the Drive inbox hourly at :20 instead of every 30 min.
 - `docs/INDEX.md` aligned to `SOUL.md` as the source of truth: merge gate wording (green GitHub CI or recorded full local CI parity, never over red), human-operator/standing-approval wording, the `Hermes/` Drive boundary, and the decide-don't-stall escalation rule.
