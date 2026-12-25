@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `status_board.py` now detects missed cron ticks from each job's scheduler-declared `next_run_at` (grace 900 s, no execution since the due time) instead of the median gap of its last six completed runs, which flagged healthy jobs as `MISSED` after a schedule change (e.g. `pull_drive.py` 2-hourly → daily); the median-gap heuristic stays as a fallback for jobs without `next_run_at`, and the detail line shows the due time and overdue minutes.
 - `inbox_precheck.py` now imports `connect_closing` from `hermes_cli.kanban_db_connect` (with `Path` `KANBAN_DB`) and fails closed when the Kanban lookup fails so Drive files stay pending instead of being treated as new, with offline tests for dispatchable-card creation and lookup failure.
 - Drive cadence reduced (quota budget 1,000 calls/day): cron `f46459e995a7` (`lessons_push.py`) now runs once a day at the end of the day (23:50 UTC) instead of hourly and workers no longer run it per task (the task template keeps lessons/decisions/health logs local until the daily backup); cron `173533a81db1` (`pull_drive.py`) runs daily at 06:15 instead of every 2 h and its folder-map refresh default is now weekly (`PULL_DRIVE_FOLDER_REFRESH_HOURS=168`; new folders are learned from `LIST_CHANGES`); cron `8d548e868aab` (`inbox_precheck.py`) polls the Drive inbox hourly at :20 instead of every 30 min.
 
