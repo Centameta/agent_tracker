@@ -5,7 +5,8 @@ Runs preflight-check.sh, formats the markdown report from its facts, and
 uploads it to Google Drive `Hermes/kanban-reports/<YYYY-MM-DD>/preflight-check.md`
 via the existing Hermes Google Drive connector. No LLM run required.
 
-Exit codes: 0 ok, 2 auth/connection error, 3 other error, 75 rate limited.
+Exit codes: 0 ok, 2 auth/connection error or delta publish failure after retry,
+3 other error, 75 rate limited.
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ import sys
 import time
 import uuid
 from pathlib import Path
+from typing import Optional
 
 os.environ.setdefault("HERMES_HOME", "/opt/data")
 sys.path.insert(0, "/opt/hermes")
@@ -45,6 +47,8 @@ PREFLIGHT_LOCK = Path(os.environ.get("PREFLIGHT_PUBLISH_LOCK", "/opt/data/state/
 REPORTS_FOLDER_ID = os.environ.get("PREFLIGHT_REPORTS_FOLDER_ID", "1aZ3ZrXObelZ6QWtTzoHynNozQ058Wufc")
 LOG_FILE = Path(os.environ.get("PREFLIGHT_PUBLISH_LOG", "/opt/data/hermes_one/logs/preflight_publish.log"))
 PREFLIGHT_SCRIPT = SCRIPT_DIR / "preflight-check.sh"
+# One delta-only retry after the main kanban-reports preflight-check.md is uploaded+verified.
+DELTA_RETRY_DELAY_S = float(os.environ.get("PREFLIGHT_DELTA_RETRY_DELAY_S", "3"))
 
 
 class ConnectorError(Exception):
@@ -422,6 +426,7 @@ def _run(args: argparse.Namespace, started: float) -> int:
     drive_status, drive_detail, drive_action = "FAIL", "not uploaded", "`upload failed`"
     fid = None
     action = None
+    delta_failed = False
     try:
         date_folder = find_folder(REPORTS_FOLDER_ID, facts["date"])
         if not date_folder:
@@ -436,14 +441,28 @@ def _run(args: argparse.Namespace, started: float) -> int:
         drive_detail = f"{'Updated' if action == 'updated' else 'Created'} `preflight-check.md` in `{facts['date']}/`"
         drive_action = "`none`"
         # Publish into Hermes/reports/preflight/ (report + delta vs previous pre-flight).
-        try:
-            pub = report_delta.publish_report("preflight", facts["date"], report)
-            drive_detail += f" · reports/preflight delta baseline {pub.get('baseline') or 'none'}"
-        except Exception as pub_exc:  # noqa: BLE001
+        # Delta-only retry: the main kanban-reports/<date>/preflight-check.md is already
+        # uploaded and verified above; only the report_delta publish is retried once.
+        delta_failed = False
+        pub = None
+        pub_error: Optional[Exception] = None
+        for attempt in (1, 2):
+            try:
+                pub = report_delta.publish_report("preflight", facts["date"], report)
+                pub_error = None
+                break
+            except Exception as pub_exc:  # noqa: BLE001
+                pub_error = pub_exc
+                if attempt == 1:
+                    time.sleep(DELTA_RETRY_DELAY_S)
+        if pub_error is not None:
+            delta_failed = True
             log(
                 f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} status=delta_publish_failed "
-                f"error={_redact(pub_exc)[:160]}"
+                f"attempts=2 error={_redact(pub_error)[:160]}"
             )
+        else:
+            drive_detail += f" · reports/preflight delta baseline {pub.get('baseline') or 'none'}"
         # The upload response already confirms the file id; the readback above
         # confirms placement (folder + name). A second upload + readback pass
         # only rewrote the cosmetic Drive-status row and added a redundant call,
@@ -465,10 +484,13 @@ def _run(args: argparse.Namespace, started: float) -> int:
 
     duration_ms = round((time.monotonic() - started) * 1000)
     print(report, end="")
-    log(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} date={facts['date']} status=ok "
+    final_status = "delta_publish_failed" if delta_failed else "ok"
+    log(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} date={facts['date']} status={final_status} "
         f"file_id={fid} action={action} duration_ms={duration_ms} "
         f"api_calls={_api_counts()} api_total={counter.total} api_errors={counter.errors}")
-    return 0
+    # A failed delta publish after the retry is a real failure: exit non-zero so
+    # cron_incidents records it instead of logging status=ok.
+    return 2 if delta_failed else 0
 
 
 if __name__ == "__main__":

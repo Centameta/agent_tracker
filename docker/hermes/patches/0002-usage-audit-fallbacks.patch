@@ -1,0 +1,37 @@
+diff --git a/cron/scheduler.py b/cron/scheduler.py
+--- a/cron/scheduler.py
++++ b/cron/scheduler.py
+@@ -2345,12 +2345,23 @@
+ class _FireAudit:
+     """One usage_audit.jsonl line per fire (created once the agent exists; fire id + start clock)."""
+ 
+-    def __init__(self, job: dict, job_id: str, model: str):
++    def __init__(self, job: dict, job_id: str, model: str, agent: Any = None):
+         self.job, self.job_id, self.model = job, job_id, model
++        self.agent = agent
+         self.fire_id = uuid.uuid4().hex
+         self.t_start = time.monotonic()
+ 
+     def write(self, result: dict, error: Optional[str]) -> None:
++        fallbacks = 0
++        fallback_model = None
++        try:
++            if self.agent is not None:
++                fallbacks = int(getattr(self.agent, "_provider_fallback_count", 0) or 0)
++                route = getattr(self.agent, "_provider_fallback_route", None)
++                if isinstance(route, (tuple, list)) and len(route) >= 2:
++                    fallback_model = f"{route[0]} via {route[1]}"
++        except Exception:
++            fallbacks, fallback_model = 0, None
+         _write_usage_audit({
+             "ts": _utcnow_iso_ms(),
+             "job_id": self.job_id,
+@@ -2361,6 +2372,8 @@
+             "response_silent": bool(result.get("response_silent")),
+             "deliver_target": self.job.get("deliver"),
+             "model": self.model or None,
++            "fallbacks": fallbacks,
++            "fallback_model": fallback_model,
+             "duration_ms": int((time.monotonic() - self.t_start) * 1000),
+             "error": error})
+ 

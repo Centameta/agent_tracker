@@ -163,3 +163,23 @@ The default Hermes base is pinned by digest. To upgrade, set
 `HERMES_BASE_IMAGE` to the new digest, back up live data, and test the build and
 gateway on a separate project, port, and data directory before rollout.
 Keep the prior image tag and data backup for rollback.
+
+## Runtime patches (usage-audit fallback fields)
+
+The daily system report counts model fallbacks from `cron/usage_audit.jsonl`. The
+scheduler records the primary model only, so the collector reads optional
+`fallbacks` (count) and `fallback_model` fields from each row and falls back to
+its old model-mix heuristic when they are absent. `/opt/hermes` is read-only in
+the container, so the scheduler/agent side is kept as patch files applied at
+image build time:
+
+```sh
+cd /opt/hermes
+patch -p1 < /workspace/agent_tracker/docker/hermes/patches/0001-fallback-counter.patch
+patch -p1 < /workspace/agent_tracker/docker/hermes/patches/0002-usage-audit-fallbacks.patch
+patch -p1 < /workspace/agent_tracker/docker/hermes/patches/0003-wire-agent-into-audit.patch
+```
+
+The patches add a per-fire `_provider_fallback_count` on the agent, write
+`fallbacks` and `fallback_model` into each `usage_audit.jsonl` row, and pass the
+agent into `_FireAudit`. Re-verify against the new base digest when upgrading.

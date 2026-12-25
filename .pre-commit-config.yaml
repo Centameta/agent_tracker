@@ -75,6 +75,7 @@ repos:
 
       - id: trailing-whitespace
         name: trailing whitespace
+        exclude: ^docker/hermes/patches/
         entry: >-
           bash -c 'rc=0; for f in "$@"; do out=$(grep -nIHE "[[:space:]]+$" "$f" || true); if [ -n "$out" ]; then printf "%s\n" "$out"; echo "trailing whitespace: $f"; rc=1; fi; done; exit "$rc"' --
         language: system

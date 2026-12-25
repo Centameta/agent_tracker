@@ -1,0 +1,12 @@
+diff --git a/cron/scheduler.py b/cron/scheduler.py
+--- a/cron/scheduler.py
++++ b/cron/scheduler.py
+@@ -2432,7 +2432,7 @@
+         _session_db = _open_cron_session_db(job)
+         agent = _construct_cron_agent(AIAgent, job, _cfg, setup, workdir=scope.workdir, session_id=_cron_session_id,
+                                       session_db=_session_db, persistence=_session_db)
+-        _audit = _FireAudit(job, job_id, model)
++        _audit = _FireAudit(job, job_id, model, agent=agent)
+ 
+         result = _run_agent_with_watchdog(
+             agent, prompt, job, job_id, job_name, scope.task_id, cancel_event,

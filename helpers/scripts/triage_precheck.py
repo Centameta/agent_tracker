@@ -11,7 +11,8 @@ the local `origin/main` heads. The LAST stdout line is JSON:
 Wake reasons (any one is enough):
   blocked       a task is in status 'blocked'
   review        a task is in status 'review'
-  events        new task_events rows since the last check
+  events        new non-noise task_events rows since the last check (heartbeat /
+                worker lifecycle kinds are ignored; failures and card changes wake)
   stale_running a running task whose heartbeat is older than STALE_HEARTBEAT_S
   pr_change     an open PR's signature (number, head sha, draft, review,
                 mergeable, checks) differs from the stored baseline — covers a
@@ -54,6 +55,21 @@ STALE_HEARTBEAT_S = int(os.environ.get("TRIAGE_PRECHECK_STALE_HEARTBEAT_S", "900
 DEEP_INTERVAL_S = int(os.environ.get("TRIAGE_PRECHECK_DEEP_INTERVAL_S", str(24 * 3600)))
 GH_FIELDS = "number,title,headRefOid,isDraft,reviewDecision,mergeable,statusCheckRollup,updatedAt"
 STATE_VERSION = 1
+# Task-event kinds that are worker lifecycle noise: they repeat for every run and never
+# mean the board needs triage (heartbeats alone were 1496 of ~2900 rows). Failure/outcome
+# kinds (worker_result, timed_out, worker_lost, rate_limited, blocked, unblocked,
+# completed, review_requested, changes_requested, ...) are NOT noise and still wake.
+NOISE_EVENT_KINDS = (
+    "heartbeat",
+    "worker_bound",
+    "owner_admitted",
+    "spawned",
+    "claimed",
+    "respawn_guarded",
+    "terminal_worker_reaped",
+    "archive_worker_termination",
+    "tip_scratch_workspace",
+)
 
 
 # ---------------------------------------------------------------- helpers
@@ -138,7 +154,11 @@ def read_board(db_path: Path, now_epoch: float) -> dict[str, Any]:
             "select id from tasks where status='blocked' order by id")]
         out["review"] = [str(r[0]) for r in con.execute(
             "select id from tasks where status='review' order by id")]
-        row = con.execute("select coalesce(max(id),0) from task_events").fetchone()
+        placeholders = ",".join("?" for _ in NOISE_EVENT_KINDS)
+        row = con.execute(
+            f"select coalesce(max(id),0) from task_events where kind not in ({placeholders})",
+            NOISE_EVENT_KINDS,
+        ).fetchone()
         out["max_event_id"] = int(row[0] or 0) if row else 0
         cutoff = int(now_epoch) - STALE_HEARTBEAT_S
         out["stale_running"] = [str(r[0]) for r in con.execute(
@@ -386,6 +406,19 @@ def self_test() -> int:
         expect("new task_event wakes", r["wake"] and any(x.startswith("events:") for x in r["reasons"]), str(r["reasons"]))
         r = tick(now + 1800)
         expect("event baseline advances", not r["wake"], str(r["reasons"]))
+
+        # 4b. lifecycle noise (heartbeat/claimed/spawned) alone must NOT wake
+        for kind in ("heartbeat", "claimed", "spawned", "worker_bound"):
+            con.execute("insert into task_events (task_id, kind, created_at) values ('t1',?,?)", (kind, int(now + 1900)))
+        con.commit()
+        r = tick(now + 2000)
+        expect("heartbeat/lifecycle events do not wake", not r["wake"], str(r["reasons"]))
+        # 4c. a failure/outcome event still wakes
+        con.execute("insert into task_events (task_id, kind, created_at) values ('t1','worker_result',?)", (int(now + 2100),))
+        con.commit()
+        r = tick(now + 2200)
+        expect("worker_result event wakes",
+               r["wake"] and any(x.startswith("events:") for x in r["reasons"]), str(r["reasons"]))
 
         # 5. blocked card -> wake
         con.execute("insert into tasks (id, status, last_heartbeat_at) values ('t_blocked','blocked',null)")
