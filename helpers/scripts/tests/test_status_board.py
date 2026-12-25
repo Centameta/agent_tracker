@@ -69,6 +69,66 @@ def test_inline_cap_10_and_full_list_file(tmp_path):
     assert "file_11.bak" in detail_file.read_text(encoding="utf-8")
 
 
+def test_cron_missed_uses_next_run_at_not_gap_median(tmp_path, monkeypatch):
+    """A schedule change (2-hourly -> daily) must not flag a healthy job as missed."""
+    import json
+    import sqlite3
+
+    exe_db = tmp_path / "executions.db"
+    con = sqlite3.connect(exe_db)
+    con.execute(
+        "CREATE TABLE executions (id TEXT PRIMARY KEY, job_id TEXT NOT NULL, source TEXT NOT NULL,"
+        " process_id TEXT NOT NULL, pid INTEGER NOT NULL, process_started_at INTEGER,"
+        " status TEXT NOT NULL, handoff_pending INTEGER NOT NULL DEFAULT 0,"
+        " handoff_started_at REAL, claimed_at TEXT NOT NULL, started_at TEXT, finished_at TEXT,"
+        " error TEXT)")
+    # daily_job ran 2-hourly until 2026-12-24 06:15, then daily; hourly_job is overdue.
+    daily_stamps = ["2026-12-23T02:15:00+00:00", "2026-12-23T04:15:00+00:00",
+                    "2026-12-23T06:15:00+00:00", "2026-12-23T08:15:00+00:00",
+                    "2026-12-24T06:15:00+00:00"]
+    for i, ts in enumerate(daily_stamps):
+        con.execute("insert into executions (id, job_id, source, process_id, pid, status, claimed_at,"
+                    " finished_at) values (?,?,?,?,?,?,?,?)",
+                    (f"d{i}", "daily_job", "cron", "p", 1, "completed", ts, ts))
+    con.execute("insert into executions (id, job_id, source, process_id, pid, status, claimed_at,"
+                " finished_at) values (?,?,?,?,?,?,?,?)",
+                ("h0", "overdue_job", "cron", "p", 1, "completed",
+                 "2026-12-21T00:15:00+00:00", "2026-12-21T00:15:10+00:00"))
+    con.commit()
+    con.close()
+
+    jobs = {"jobs": [
+        {"id": "daily_job", "name": "Daily", "enabled": True, "paused_at": None,
+         "schedule": {"kind": "cron", "expr": "15 6 * * *"},
+         "next_run_at": "2026-12-25T06:15:00+00:00"},
+        {"id": "overdue_job", "name": "Overdue", "enabled": True, "paused_at": None,
+         "schedule": {"kind": "cron", "expr": "15 * * * *"},
+         "next_run_at": "2026-12-21T01:15:00+00:00"},
+        {"id": "paused_job", "name": "Paused", "enabled": False, "paused_at": "2026-12-20T00:00:00Z",
+         "schedule": {"kind": "cron", "expr": "0 * * * *"},
+         "next_run_at": "2026-12-20T01:00:00+00:00"},
+    ]}
+    jobs_json = tmp_path / "jobs.json"
+    jobs_json.write_text(json.dumps(jobs), encoding="utf-8")
+
+    monkeypatch.setattr(status_board, "EXECUTIONS_DB", exe_db)
+    monkeypatch.setattr(status_board, "JOBS_JSON", jobs_json)
+    monkeypatch.setattr(status_board, "STATE_DIR", tmp_path)
+    cron = status_board.gather_cron(datetime(2026, 12, 25, 0, 6, tzinfo=timezone.utc))
+
+    assert [m["job_id"] for m in cron["missed"]] == ["overdue_job"]
+    assert cron["missed"][0]["due"].startswith("2026-12-21T01:15")
+    ev = status_board.build(datetime(2026, 12, 25, 0, 6, tzinfo=timezone.utc),
+                            {"calls_today": 0, "daily_limit": 1000}, cron,
+                            {"counts": {"done": 1}, "blocked": 0, "ready": 0,
+                             "delta": {"created": 0, "closed": 0, "promoted": 0, "scheduled": 0}},
+                            {"repos": [], "behind": {}}, status_board._fresh_state())
+    out = status_board.render(datetime(2026, 12, 25, 0, 6, tzinfo=timezone.utc),
+                              ev["slot_colors"], ev["items"])
+    assert "MISSED" in out and "overdue_job" in out and "due=2026-12-21T01:15:00Z" in out
+    assert "daily_job" not in out
+
+
 def test_repeat_render_dedups_and_recovers():
     quota, cron, board, git, prev = status_board._fixture("quota", NOW)
     ev1 = status_board.build(NOW, quota, cron, board, git, prev)
