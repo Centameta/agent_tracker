@@ -136,3 +136,26 @@ between ticks.
   then `hermes cron add` with the same name, cron expression, prompt/skill,
   and `--script <script-name>` where applicable; verify with
   `hermes cron list` and `hermes cron doctor`.
+
+
+## Pending wiring (not live yet)
+
+- **Idle backlog replenishment** — `helpers/scripts/backlog_replenish.py`
+  (not yet in the live cron table above; the script must be merged to `main`
+  first because cron resolves bare script names through `/opt/data/scripts` →
+  the live checkout, and adding a job changes live `cron/jobs.json`):
+  - Runs only when the board is idle (`ready == 0` and `running == 0`), then
+    selects one highest-priority unblocked task from roadmap milestones,
+    recent `kanban-reports/`, open PRs/issues and the active products, renders
+    a strict `helpers/templates/task-inbox.md` card, dedupes against
+    non-archived cards and `kanban-inbox/pending/`, stops on pre-flight `FAIL`
+    or missing-credential blockers, and queues one `ready`/`default` card.
+  - State `/opt/data/state/backlog-replenish.json` (min interval 300 s,
+    inter-queue cooldown 1800 s, daily cap 8); log
+    `/opt/data/hermes_one/logs/backlog_replenish.log`; no LLM/Drive calls
+    (only `gh pr list` / `gh issue list` while idle, skipped with
+    `--no-github`).
+  - Wire with:
+    `hermes cron create "* * * * *" --name "Kanban idle replenish" --script backlog_replenish.py --deliver local --timezone UTC`
+    (the default run queues; `--dry-run --show-body` previews, `--self-test`
+    runs the offline fixture).

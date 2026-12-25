@@ -121,6 +121,7 @@ bash docker/agent-dev/verify-tools.sh                      # All 29 tools verifi
 | `system_report_collect.py` | `python3` | Deterministic daily/weekly-diff collector (0 LLM tokens, 0 Drive calls). |
 | `system_report_daily.py` | `python3` | Daily cron entry (`ea0aeb679760`): collect + print + publish. |
 | `system_report_weekly_diff.py` | `python3` | Weekly cron pre-run (`e314bc598be1`): writes `weekly_diff_<day>.json`. |
+| `backlog_replenish.py` | `python3` | Idle-board replenishment sweep: idle only when `ready == 0` and `running == 0`; reads roadmap milestones, recent `kanban-reports/`, open PRs/issues, pending inbox and human blockers; queues one strict `task-inbox.md` card (`ready`/`default`), deduped against non-archived cards and `pending/`; `--dry-run`, `--self-test`. State `/opt/data/state/backlog-replenish.json`. |
 | `status_board.py` | `/opt/hermes/.venv/bin/python` | Deterministic 4-slot status board (`CRON`/`GDrive`/`BOARD`/`GIT`), local-only. |
 | `board_query.py` | `python3` | Read-only SQLite query helper for `kanban.db`, `state.db`, cron DBs. |
 | `task_commit.sh` | `bash` | `start` / `checkpoint` / `status` / `push` task-branch helper; `push` refuses `main`/`master`. |
@@ -570,6 +571,18 @@ with `docker compose exec hermes bash /workspace/agent_tracker/docker/agent-dev/
 - Drive inbox ingestion (`inbox_precheck.py` + `drive-kanban-inbox` skill) now
   passes `assignee="default"` (commit `2de10de`, 2026-12-22), so ingested cards
   land ready and assigned to `default` instead of unassigned.
+- Idle backlog replenishment: `helpers/scripts/backlog_replenish.py` treats
+  `ready == 0 and running == 0` as idle and runs one replenishment pass
+  (roadmap/milestones, recent reports, open PRs/issues, active products, human
+  blockers) to queue the single highest-priority unblocked task as a
+  `ready`/`default` card rendered from `helpers/templates/task-inbox.md`.
+  Dedupes against done/ready/blocked/running/review/todo/scheduled cards and
+  `kanban-inbox/pending/`, stops on pre-flight `FAIL` or missing credentials,
+  and enforces min-interval/cooldown/daily-cap guards. **Not wired to a live
+  cron job yet** (the helper must merge to `main` first, and live cron changes
+  need approval): `hermes cron create "* * * * *" --name "Kanban idle replenish"
+  --script backlog_replenish.py --deliver local --timezone UTC` (no-agent
+  script; the default run queues, `--dry-run` previews).
 
 ---
 
@@ -1010,7 +1023,20 @@ sqlite3 -column -header /opt/data/kanban.db "select id,task_id,status,round((coa
 Healthy = live pid + recent heartbeat. Zombie after container restart = no pid
 + stale heartbeat → comment progress, then `kanban_reclaim`.
 
-### 7.8 Host-side container rebuild (user action)
+### 7.8 Idle backlog replenishment (dry run)
+
+```bash
+python3 /opt/data/scripts/backlog_replenish.py --dry-run --show-body   # preview the next card, write nothing
+python3 /opt/data/scripts/backlog_replenish.py --self-test             # offline fixture loop check
+python3 /opt/data/scripts/backlog_replenish.py                         # cron entry: queue one ready card
+```
+
+Only runs when `ready == 0` and `running == 0`. State (last pass/queue,
+cooldown, daily count) lives in `/opt/data/state/backlog-replenish.json`; the
+run log is `/opt/data/hermes_one/logs/backlog_replenish.log`. A tick with
+`--dry-run` still logs the decision line.
+
+### 7.9 Host-side container rebuild (user action)
 
 Prepare Dockerfile/compose changes in `agent_tracker/docker/agent-dev/`
 (extends Hermes image; `HERMES_WRITE_SAFE_ROOT=/opt/data:/workspace` must be

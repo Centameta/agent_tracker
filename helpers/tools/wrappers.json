@@ -194,6 +194,40 @@
         "PROVIDER_429_LOG"
       ],
       "used_by": []
+    },
+    {
+      "name": "backlog_replenish",
+      "kind": "script",
+      "path": "helpers/scripts/backlog_replenish.py",
+      "runtime": "python3",
+      "purpose": "Idle Kanban sweep replenishment: when ready == 0 and running == 0, inspect roadmap milestones, recent kanban-reports, open PRs/issues and active products, then queue one template-valid ready/default next task with dedupe and human-blocker guardrails.",
+      "invocation": "python3 helpers/scripts/backlog_replenish.py [--dry-run] [--show-body] [--no-github] [--self-test]",
+      "read_only_remote": false,
+      "writes": [
+        "$BACKLOG_REPLENISH_STATE",
+        "$BACKLOG_REPLENISH_LOG",
+        "kanban.db (tasks row when --apply/default)"
+      ],
+      "env_vars": [
+        "BACKLOG_REPLENISH_KANBAN_DB",
+        "KANBAN_DB_PATH",
+        "BACKLOG_REPLENISH_ROADMAP",
+        "BACKLOG_REPLENISH_REPORTS",
+        "BACKLOG_REPLENISH_PENDING",
+        "BACKLOG_REPLENISH_TEMPLATE",
+        "BACKLOG_REPLENISH_STATE",
+        "BACKLOG_REPLENISH_LOG",
+        "BACKLOG_REPLENISH_WORKSPACE",
+        "BACKLOG_REPLENISH_REPOS",
+        "BACKLOG_REPLENISH_ORG",
+        "BACKLOG_REPLENISH_GITHUB",
+        "BACKLOG_REPLENISH_GH_TIMEOUT_S",
+        "BACKLOG_REPLENISH_MIN_INTERVAL_S",
+        "BACKLOG_REPLENISH_COOLDOWN_S",
+        "BACKLOG_REPLENISH_MAX_PER_DAY",
+        "BACKLOG_REPLENISH_REPORT_FOLDERS"
+      ],
+      "used_by": []
     }
   ]
 }
