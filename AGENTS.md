@@ -26,7 +26,7 @@ docker build -f docker/agent-dev/Dockerfile -t centameta-agent-dev:local .
 Run from the repository root:
 
 ```sh
-python3 -m pytest helpers/scripts/tests -q
+/opt/dev-venv/bin/python -m pytest helpers/scripts/tests -q
 python3 agent-control-plane/scripts/validate_repo.py --root agent-control-plane
 pre-commit run --all-files
 shellcheck -x helpers/scripts/*.sh
