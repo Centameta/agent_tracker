@@ -567,29 +567,34 @@ def test_report_narrative_bullets_are_never_candidates(tmp_path: Path) -> None:
     assert "Hotspots" not in summary["candidate"]["title"]
 
 
-# --------------------------------------------------------------------------- PR merge-approval gate
+# --------------------------------------------------------------------------- PR merge gate
 
 
 @pytest.mark.parametrize(
     "path,expected",
     [
-        ("helpers/scripts/task_close_check.py", True),
-        ("helpers/scripts/README.md", True),
+        ("config.yaml", True),
         ("cron/jobs.json", True),
-        ("helpers/config/schedules.md", True),
-        (".pre-commit-config.yaml", True),
-        ("./helpers/scripts/backlog_replenish.py", True),
+        ("SOUL.md", True),
+        ("docker/hermes/state/SOUL.md", True),
+        ("./config.yaml", True),
+        ("helpers/scripts/task_close_check.py", False),
+        ("helpers/scripts/README.md", False),
+        ("cron/other-script.py", False),
+        ("helpers/config/schedules.md", False),
+        (".pre-commit-config.yaml", False),
+        ("helpers/tools/wrappers.json", False),
         ("docs/INDEX.md", False),
         ("CHANGELOG.md", False),
         ("helpers/templates/task-inbox.md", False),
         ("", False),
     ],
 )
-def test_requires_merge_approval_paths(path: str, expected: bool) -> None:
-    assert br.requires_merge_approval(path) is expected
+def test_is_live_config_path(path: str, expected: bool) -> None:
+    assert br.is_live_config_path(path) is expected
 
 
-def test_pr_touching_live_paths_is_approval_gated(tmp_path: Path) -> None:
+def test_pr_touching_helper_scripts_is_merge_eligible(tmp_path: Path) -> None:
     db = _make_db(tmp_path)
     fx = _fixtures(tmp_path)
     prs = [
@@ -612,19 +617,54 @@ def test_pr_touching_live_paths_is_approval_gated(tmp_path: Path) -> None:
     assert summary["action"] == "would_queue"
     cand = summary["candidate"]
     assert cand["source"] == "pr"
-    assert "user approval before merge" in cand["title"]
+    assert cand["title"].startswith("Review and merge PR #82 in agent_tracker")
     body = summary["body"]
     assert br.validate_task_body(body) == []
-    assert "Do not merge PR #82 in this task" in body
-    assert "helpers/scripts/task_close_check.py" in body
-    assert ".pre-commit-config.yaml" in body
-    assert "Do not merge PR #82 without explicit user approval" in body
-    # No acceptance line unconditionally instructs a merge.
-    assert "- [ ] Merge PR #82" not in body
-    assert "Merge PR #82 with the repo's merge method" not in body
+    assert "merge only after local checks pass on HEAD" in body
+    assert "record exact commands, pass/fail counts and untested checks in the PR comment" in body
+    assert "never merge over a check that actually ran and failed" in body
+    assert "GitHub CI is not a merge gate" in body
+    assert "- [ ] Merge PR #82 with the repo's merge method" in body
+    assert "live-config drift baselines" not in body
 
 
-def test_pr_without_live_paths_renders_conditional_merge_gate(tmp_path: Path) -> None:
+def test_pr_touching_live_config_flags_for_approval(tmp_path: Path) -> None:
+    db = _make_db(tmp_path)
+    fx = _fixtures(tmp_path)
+    prs = [
+        {
+            "number": 85,
+            "title": "Update live SOUL and cron baseline",
+            "headRefName": "task/live-baseline",
+            "isDraft": False,
+            "reviewDecision": "",
+            "mergeable": "MERGEABLE",
+            "statusCheckRollup": [],
+            "files": [
+                {"path": "config.yaml"},
+                {"path": "cron/jobs.json"},
+                {"path": "SOUL.md"},
+                {"path": "helpers/scripts/backlog_replenish.py"},
+            ],
+        }
+    ]
+    summary = br.run_sweep(now=1000, apply=False, **_sweep_kwargs(tmp_path, db, fx, gh_runner=_gh_runner(prs)))
+    assert summary["action"] == "would_queue"
+    cand = summary["candidate"]
+    assert cand["title"].startswith("Review and merge PR #85 in agent_tracker")
+    body = summary["body"]
+    assert br.validate_task_body(body) == []
+    assert "merge only after local checks pass on HEAD" in body
+    assert "GitHub CI is not a merge gate" in body
+    assert "config.yaml" in body
+    assert "cron/jobs.json" in body
+    assert "SOUL.md" in body
+    assert "flag for approval" in body
+    assert "do not modify live config" in body
+    assert "Do not merge PR #85 in this task" not in body
+
+
+def test_pr_without_live_config_uses_policy_merge_gate(tmp_path: Path) -> None:
     db = _make_db(tmp_path)
     fx = _fixtures(tmp_path)
     prs = [
@@ -643,11 +683,12 @@ def test_pr_without_live_paths_renders_conditional_merge_gate(tmp_path: Path) ->
     body = summary["body"]
     assert summary["candidate"]["title"].startswith("Review and merge PR #83 in agent_tracker")
     assert br.validate_task_body(body) == []
-    assert "only after confirming the diff does not touch helpers/scripts/, cron/, or live config" in body
-    assert "Do not merge without user approval if the diff touches helpers/scripts/, cron/, or live config" in body
+    assert "merge only after local checks pass on HEAD" in body
+    assert "GitHub CI is not a merge gate" in body
+    assert "live-config drift baselines" not in body
 
 
-def test_collect_open_prs_records_files_and_approval_paths(tmp_path: Path) -> None:
+def test_collect_open_prs_records_files_and_live_config_paths(tmp_path: Path) -> None:
     prs = [
         {
             "number": 84,
@@ -655,12 +696,22 @@ def test_collect_open_prs_records_files_and_approval_paths(tmp_path: Path) -> No
             "headRefName": "task/live",
             "isDraft": False,
             "statusCheckRollup": [],
-            "files": [{"path": "cron/jobs.json"}, {"path": "docs/INDEX.md"}],
+            "files": [
+                {"path": "cron/jobs.json"},
+                {"path": "SOUL.md"},
+                {"path": "helpers/scripts/task_close_check.py"},
+                {"path": "docs/INDEX.md"},
+            ],
         }
     ]
     collected = br.collect_open_prs(("agent_tracker",), org="Centameta", gh_runner=_gh_runner(prs))
-    assert collected[0]["files"] == ["cron/jobs.json", "docs/INDEX.md"]
-    assert collected[0]["approval_paths"] == ["cron/jobs.json"]
+    assert collected[0]["files"] == [
+        "cron/jobs.json",
+        "SOUL.md",
+        "helpers/scripts/task_close_check.py",
+        "docs/INDEX.md",
+    ]
+    assert collected[0]["live_config_paths"] == ["SOUL.md", "cron/jobs.json"]
 
 
 # --------------------------------------------------------------------------- queue once / no duplicate

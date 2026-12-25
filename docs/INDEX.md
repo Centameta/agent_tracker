@@ -121,7 +121,7 @@ bash docker/agent-dev/verify-tools.sh                      # All 29 tools verifi
 | `system_report_collect.py` | `python3` | Deterministic daily/weekly-diff collector (0 LLM tokens, 0 Drive calls). |
 | `system_report_daily.py` | `python3` | Daily cron entry (`ea0aeb679760`): collect + print + publish. |
 | `system_report_weekly_diff.py` | `python3` | Weekly cron pre-run (`e314bc598be1`): writes `weekly_diff_<day>.json`. |
-| `backlog_replenish.py` | `python3` | Idle-board replenishment sweep: idle only when `ready == 0` and `running == 0`; reads roadmap milestones, recent `kanban-reports/`, open PRs/issues, pending inbox and human blockers; queues one strict `task-inbox.md` card (`ready`/`default`), deduped against non-archived cards and `pending/`; `--dry-run`, `--self-test`. State `/opt/data/state/backlog-replenish.json`. |
+| `backlog_replenish.py` | `python3` | Idle-board replenishment sweep: idle only when `ready == 0` and `running == 0`; reads roadmap milestones, recent `kanban-reports/`, open PRs/issues, pending inbox and human blockers; queues one strict `task-inbox.md` card (`ready`/`default`), deduped against non-archived cards and `pending/`; open PR candidates (including `helpers/scripts/`, `cron/`, `helpers/config/`) are merge-eligible once local checks pass on HEAD (record exact commands, pass/fail counts and untested checks in the PR comment; never merge over a check that actually ran and failed; GitHub CI is not a merge gate), and live-config drift baselines (`config.yaml`, `cron/jobs.json`, `SOUL.md`) are flagged for approval and never modified live; `--dry-run`, `--self-test`. State `/opt/data/state/backlog-replenish.json`. |
 | `status_board.py` | `/opt/hermes/.venv/bin/python` | Deterministic 4-slot status board (`CRON`/`GDrive`/`BOARD`/`GIT`), local-only. |
 | `board_query.py` | `python3` | Read-only SQLite query helper for `kanban.db`, `state.db`, cron DBs. |
 | `task_commit.sh` | `bash` | `start` / `checkpoint` / `status` / `push` task-branch helper; `push` refuses `main`/`master`. |
@@ -1035,6 +1035,14 @@ Only runs when `ready == 0` and `running == 0`. State (last pass/queue,
 cooldown, daily count) lives in `/opt/data/state/backlog-replenish.json`; the
 run log is `/opt/data/hermes_one/logs/backlog_replenish.log`. A tick with
 `--dry-run` still logs the decision line.
+
+Open PR candidates (including diffs under `helpers/scripts/`, `cron/` and
+`helpers/config/`) are normal merge-eligible cards: merge only after local
+checks pass on HEAD; record exact commands, pass/fail counts and untested
+checks in the PR comment; never merge over a check that actually ran and
+failed; GitHub CI is not a merge gate. Live-config drift baselines
+(`config.yaml`, `cron/jobs.json`, `SOUL.md`) are flagged for approval and
+never modified live.
 
 ### 7.9 Host-side container rebuild (user action)
 
