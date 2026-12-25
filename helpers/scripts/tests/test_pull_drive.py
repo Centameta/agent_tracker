@@ -290,3 +290,56 @@ def test_nested_change_file_object_and_stale_moved_prune(isolated):
             "drive_paths": ["kanban-inbox/ingested/2026-12-21-alpha.md"],
         }
     ]
+
+
+def test_folder_change_without_parents_keeps_existing_parent(isolated):
+    fake, state_file, _, _ = isolated
+    state = {"files": {}, "folders": {"fold_1": {"name": "2026-12-23", "parent_id": "fold_reports"}},
+             "drive_ids": [], "drive_paths": {}}
+    folders = dict(state["folders"])
+    counter = ApiCounter()
+    stats = fresh_stats()
+    # a change-feed folder entry that omits `parents` must not wipe the known parent
+    pull_drive.process_change(
+        {"fileId": "fold_1", "name": "2026-12-23", "mimeType": FOLDER_MIME, "parents": []},
+        state, counter, folders, stats,
+    )
+    assert folders["fold_1"] == {"name": "2026-12-23", "parent_id": "fold_reports"}
+    # and a change that does carry a parent still updates it
+    pull_drive.process_change(
+        {"fileId": "fold_1", "name": "2026-12-23", "mimeType": FOLDER_MIME, "parents": ["fold_other"]},
+        state, counter, folders, stats,
+    )
+    assert folders["fold_1"]["parent_id"] == "fold_other"
+
+
+def test_baseline_backfill_downloads_only_missing_included_paths(isolated):
+    fake, state_file, _, _ = isolated
+    fake.downloads = {"r1": b"# report", "l1": b"{}\n", "p1": b"pending", "g1": b"prompt"}
+    state = {
+        "files": {"kanban-reports/2026-12-18/daily-summary.md": {"known1": {"id": "known1"}}},
+        "folders": {"fold_reports": {"name": "reports", "parent_id": ROOT}},
+        "drive_paths": {
+            "r1": "reports/daily-system/2026-12-21-report.md",
+            "l1": "logs/decisions.jsonl",
+            "g1": "gemini-prompt.md",
+            "p1": "kanban-inbox/pending/old.md",
+            "known1": "kanban-reports/2026-12-18/daily-summary.md",
+            "fold_reports": "reports",
+        },
+        "drive_ids": [], "startPageToken": "tok0",
+    }
+    pull_drive.save_state(state)
+    stats = fresh_stats()
+    counter = ApiCounter()
+    pull_drive.run_baseline_mode(counter, state, stats, ("reports/", "logs/", "gemini-prompt.md"))
+    assert stats["downloaded"] == 3
+    assert (pull_drive.TARGET / "reports/daily-system/2026-12-21-report.md").read_bytes() == b"# report"
+    assert (pull_drive.TARGET / "logs/decisions.jsonl").read_bytes() == b"{}\n"
+    assert (pull_drive.TARGET / "gemini-prompt.md").read_bytes() == b"prompt"
+    assert not (pull_drive.TARGET / "kanban-inbox/pending/old.md").exists()
+    saved = json.loads(state_file.read_text())
+    assert "reports/daily-system/2026-12-21-report.md" in saved["files"]
+    assert "logs/decisions.jsonl" in saved["files"]
+    assert "kanban-inbox/pending/old.md" not in saved["files"]
+    assert counter.ops.get("DOWNLOAD_FILE", 0) == 3
