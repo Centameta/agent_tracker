@@ -4,10 +4,18 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 import decisions_validate as dv
 import health_validate as hv
 import lessons_validate as lv
 import records_maintenance as rm
+
+
+@pytest.fixture(autouse=True)
+def _isolate_records_lock(tmp_path, monkeypatch):
+    """Keep the run lock under tmp_path so tests never touch /opt/data/state."""
+    monkeypatch.setenv("RECORDS_MAINTENANCE_LOCK", str(tmp_path / "state" / "records-maintenance.lock"))
 
 
 def _decision(**overrides):
@@ -71,9 +79,11 @@ def _make_env(tmp_path, *, decisions=None, lessons=None, health=None, memory=Non
     ref = tmp_path / "ref"
     mem = tmp_path / "mem"
     doc_dir = tmp_path / "docs"
+    state = tmp_path / "state"
     ref.mkdir()
     mem.mkdir()
     doc_dir.mkdir()
+    state.mkdir()
     _write_jsonl(ref / "decisions.jsonl", decisions if decisions is not None else [_decision()])
     _write_jsonl(ref / "lessons.jsonl", lessons if lessons is not None else [_lesson()])
     _write_jsonl(ref / "health.jsonl", health if health is not None else [_health()])
@@ -89,6 +99,7 @@ def _make_env(tmp_path, *, decisions=None, lessons=None, health=None, memory=Non
         "docs": doc_dir,
         "reports": tmp_path / "reports",
         "backups": tmp_path / "backups",
+        "lock": state / "records-maintenance.lock",
     }
 
 
@@ -99,6 +110,7 @@ def _args(env, *extra):
         "--reference-doc-dir", str(env["docs"]),
         "--reports-dir", str(env["reports"]),
         "--backup-dir", str(env["backups"]),
+        "--lock", str(env["lock"]),
         "--date", "2026-12-24",
         *extra,
     ]
@@ -318,6 +330,7 @@ def test_json_output_and_env_overrides_with_no_path_args(tmp_path, monkeypatch, 
     monkeypatch.setenv("RECORDS_REFERENCE_DOC_DIRS", str(env["docs"]))
     monkeypatch.setenv("RECORDS_MAINTENANCE_REPORTS_DIR", str(env["reports"]))
     monkeypatch.setenv("RECORDS_MAINTENANCE_BACKUP_DIR", str(env["backups"]))
+    monkeypatch.setenv("RECORDS_MAINTENANCE_LOCK", str(env["lock"]))
     assert rm.main(["--date", "2026-12-24", "--json"]) == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["valid"] is True
