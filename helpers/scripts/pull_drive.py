@@ -479,10 +479,11 @@ def run_baseline_mode(counter: ApiCounter, state: dict[str, Any], stats: dict[st
     folders = state.get("folders") or {}
     drive_paths = state.get("drive_paths") or {}
     files = state.setdefault("files", {})
-    known: set[str] = set()
-    for bucket in files.values():
+    known_by_id: dict[str, str] = {}
+    for rel, bucket in files.items():
         if isinstance(bucket, dict):
-            known.update(bucket.keys())
+            for fid in bucket:
+                known_by_id[fid] = rel
 
     def included(rel: str) -> bool:
         for inc in includes:
@@ -492,7 +493,8 @@ def run_baseline_mode(counter: ApiCounter, state: dict[str, Any], stats: dict[st
 
     wanted = sorted(
         (rel, fid) for fid, rel in drive_paths.items()
-        if isinstance(rel, str) and fid not in known and fid not in folders and included(rel)
+        if isinstance(rel, str) and fid not in folders and included(rel)
+        and known_by_id.get(fid) != rel
     )
     for rel, fid in wanted:
         content = _download_file(counter, fid, None)

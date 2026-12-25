@@ -317,7 +317,11 @@ def test_baseline_backfill_downloads_only_missing_included_paths(isolated):
     fake, state_file, _, _ = isolated
     fake.downloads = {"r1": b"# report", "l1": b"{}\n", "p1": b"pending", "g1": b"prompt"}
     state = {
-        "files": {"kanban-reports/2026-12-18/daily-summary.md": {"known1": {"id": "known1"}}},
+        "files": {
+            "kanban-reports/2026-12-18/daily-summary.md": {"known1": {"id": "known1"}},
+            # same Drive id tracked under an old path (moved): the included path is still missing
+            "reference/decisions.jsonl": {"l1": {"id": "l1", "local_rel": "reference/decisions.jsonl"}},
+        },
         "folders": {"fold_reports": {"name": "reports", "parent_id": ROOT}},
         "drive_paths": {
             "r1": "reports/daily-system/2026-12-21-report.md",
