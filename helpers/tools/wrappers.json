@@ -263,6 +263,21 @@
       "used_by": [
         "cron:4d991337313c"
       ]
+    },
+    {
+      "name": "worktree",
+      "kind": "script",
+      "path": "helpers/scripts/worktree.sh",
+      "runtime": "bash",
+      "purpose": "Per-agent git worktree isolation: one worktree per agent per repo at <repo>/.worktrees/<agent>/<task-id> on branch task/<task-id>-<slug>; a task branch lives in exactly one worktree. create/list/remove/check; teardown refuses dirty worktrees and keeps unmerged branches. Never merges or pushes (merges go through PRs).",
+      "invocation": "bash helpers/scripts/worktree.sh <create|list|remove|check> ...",
+      "read_only_remote": true,
+      "writes": [
+        "<repo>/.worktrees/<agent>/<task-id>",
+        "<repo>/.git/info/exclude (shared, once)"
+      ],
+      "env_vars": [],
+      "used_by": []
     }
   ]
 }

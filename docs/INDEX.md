@@ -87,7 +87,7 @@ Key directories:
 | `agent-control-plane/` | Git-backed multi-node coordination scaffold: `AGENTS.txt` boot protocol, `README.txt` operator guide, `scripts/` (`validate_repo.py`, `node_probe.py`, `index_state.py`, `sync_and_claim.sh`), `nodes/*.spec.yaml`, `projects/`, `guidelines/`, `skills/`, `notes/`, append-only `state/*.jsonl` and `logs/*.jsonl`. |
 | `docker/agent-dev/` | `Dockerfile`, `README.md`, `verify-tools.sh` — the Centameta agent image and tool verification. |
 | [`docker/hermes/`](../docker/hermes/README.md) | Portable Compose deployment, configuration, migration, and operations. Tracked copies of `SOUL.md`/memory in `state/`, one-direction sync via `sync-state.sh`. |
-| `docs/` | `INDEX.md` (this file), `RELEASE_PROTOCOL.md` (versioning + release workflow), `release-dryrun.txt` (read-only `release.py` dry-run evidence), `runbooks/ubuntu-pilot.md`, `architecture/platform-and-security.md`. |
+| `docs/` | `INDEX.md` (this file), `RELEASE_PROTOCOL.md` (versioning + release workflow), `release-dryrun.txt` (read-only `release.py` dry-run evidence), `director-operating-rules.md` (Director authority, hard limits, document priority, worktree isolation), `director-onboarding.md` (Director system map), `runbooks/ubuntu-pilot.md`, `architecture/platform-and-security.md`. |
 | [`docs/portability/`](portability/INVENTORY.md) | Container rebuild inventory (in Git vs live data dir, settings, external dependencies) and fresh-host restore runbook. |
 | `ROADMAP.md` | Track A (coding agents) and Track B (customer agent services) milestones with pass criteria. |
 | `.github/workflows/` | `validate.yml` (control-plane validator on push), `reconcile.yml` (node-claim reconciliation on `nodes/**`). |
@@ -125,6 +125,7 @@ bash docker/agent-dev/verify-tools.sh                      # All 29 tools verifi
 | `status_board.py` | `/opt/hermes/.venv/bin/python` | Deterministic 4-slot status board (`CRON`/`GDrive`/`BOARD`/`GIT`), local-only. |
 | `board_query.py` | `python3` | Read-only SQLite query helper for `kanban.db`, `state.db`, cron DBs. |
 | `task_commit.sh` | `bash` | `start` / `checkpoint` / `status` / `push` task-branch helper; `push` refuses `main`/`master`. |
+| `worktree.sh` | `bash` | Per-agent worktree isolation helper (`docs/director-operating-rules.md` §5): `create` / `list` / `remove` / `check`; one worktree per agent per repo at `<repo>/.worktrees/<agent>/<task-id>` on `task/<id>-<slug>`, a task branch lives in exactly one worktree, teardown keeps unmerged branches. |
 | `release.py` | `python3` | Version/release helper per `docs/RELEASE_PROTOCOL.md`: dry-run-by-default `detect`/`check`/`bump`/`changelog`/`tag`/`order`/`audit`; `--apply` writes the version source + `Cargo.lock` + `CHANGELOG.md` or creates the local annotated `vX.Y.Z` tag; never commits, pushes, or publishes. |
 | `ci_local.sh` | `bash` | Local CI parity runner for nixy-edge (`--list`, `--only`, `--skip-bench`, `--keep-going`, `--repo`). |
 | `agent_usage_report.py` | `python3` | Token/usage summary from `state.db`. |
@@ -1064,7 +1065,8 @@ restart (do not restart automatically).
 | Need | Read |
 | --- | --- |
 | Agent operating contract | `/opt/data/SOUL.md` |
-| Director role, limits, and board guide | [`docs/director-onboarding.md`](director-onboarding.md) |
+| Director operating rules (authority, hard limits, document priority, goals source, worktree isolation) | [`docs/director-operating-rules.md`](director-operating-rules.md) |
+| Director system map and board guide | [`docs/director-onboarding.md`](director-onboarding.md) |
 | Kanban workflows, branching, Drive import, routines | skills `hermes-kanban-task-management`, `kanban-board-triage`, `drive-kanban-inbox`, `kanban-reporting`, `sdlc-review`, `github` (`/opt/data/skills/productivity/…`) |
 | Helper scripts + cron wiring | `helpers/scripts/README.md`, `helpers/config/schedules.md`, `helpers/tools/wrappers.json`, `helpers/connectors/connectors.json`, `helpers/plugins/inventory.md` |
 | Platform roadmap & security design | `ROADMAP.md`, `docs/architecture/platform-and-security.md`, `docs/runbooks/ubuntu-pilot.md` |

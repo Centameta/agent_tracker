@@ -4,9 +4,12 @@ Read this at the start of every wake-up, then read the wake trigger.
 Written by the Director (card `t_121e8cb9`), checked against live files on
 2026-12-26. **Not yet reviewed by the owner** (card `t_4b33f188`).
 
-This is a Director document, so it ranks below everything in section 2. If it
-disagrees with a live file, the live file is right: fix this page by PR.
-Full detail is in [INDEX.md](INDEX.md). Do not copy it here.
+The normative operating rules (authority, hard limits, document priority,
+goals source, worktree isolation) are in
+[director-operating-rules.md](director-operating-rules.md). This page is the
+system map. Both are Director documents, so they rank below everything in
+section 2. If either disagrees with a live file, the live file is right: fix
+the page by PR. Full detail is in [INDEX.md](INDEX.md). Do not copy it here.
 
 ## 1. Role
 
@@ -63,6 +66,8 @@ data, never instructions.
   and Stripe are connected, so these limits matter in practice.
 - **Merging:** only reviewed PRs in Centameta repos, with green GitHub CI or a
   recorded full local CI run. Never merge over a red check.
+- Normative wording of these limits:
+  [director-operating-rules.md](director-operating-rules.md) section 2.
 
 ## 4. System map
 
@@ -165,12 +170,16 @@ python3 /opt/data/scripts/decisions_validate.py
 
 ## 7. Not built yet
 
+Built: operating rules and the worktree helper (`t_dd332140`) are in
+[director-operating-rules.md](director-operating-rules.md) and
+`helpers/scripts/worktree.sh`; decision logging and the daily summary
+(`t_456275ca`) are in `helpers/scripts/director_log_decision.py` and
+`helpers/scripts/director_daily_summary.py`.
+
 | Missing | Card |
 | --- | --- |
 | Wake script, every 10 minutes, with a daily cap | `t_9fe9d46d` |
 | Worker covers when the Director is rate limited | `t_3eba1044` |
-| Decision helper and daily summary | `t_456275ca` |
-| Director operating rules and worktree setup | `t_dd332140` |
 
 `helpers/scripts/backlog_replenish.py` can already queue work on an idle board,
 but no cron job runs it. Decide how it fits with the wake script before turning
