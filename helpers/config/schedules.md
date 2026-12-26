@@ -1,8 +1,8 @@
 # Active Schedules & Routines
 
 Hermes cron jobs for profile `default` on this node, regenerated from live
-`/opt/data/cron/jobs.json` on **2026-12-26 11:43 UTC** (13 jobs, `updated_at`
-`2026-12-26T11:42:33Z`). All schedules are in **UTC** (every job carries
+`/opt/data/cron/jobs.json` on **2026-12-26 15:01 UTC** (14 jobs, `updated_at`
+`2026-12-26T15:00:51Z`). All schedules are in **UTC** (every job carries
 `timezone: UTC`; the scheduler timezone is `UTC`). PST = UTC-8, PDT = UTC-7.
 
 ## Job table
@@ -14,6 +14,7 @@ Hermes cron jobs for profile `default` on this node, regenerated from live
 | `f46459e995a7` | Lessons/decisions log Drive backup (end of day) | `50 23 * * *` | daily 23:50 | 15:50 / 16:50 | **No-agent script** | `script: lessons_push.py` (covers `lessons.jsonl`, `decisions.jsonl`, `health.jsonl` + both READMEs) | `local` | 1 folder `FIND_FILE` listing when unchanged (skip); +1 `EDIT_FILE`/`CREATE_FILE_FROM_TEXT` + 1 readback `FIND_FILE` per changed file; retries an empty listing | `/opt/data/state/lessons-push.lock` (`RunLock`, non-blocking, 25 min stale steal) | exit 1 refused (invalid lessons/decisions/health log, no Drive call), 2 local log missing, 3 Drive error, 75 rate limited; quota pre-check exits 0 with `SKIPPED_*`; log `hermes_one/logs/lessons_push.log`; backups `hermes_one/backups/lessons/` (newest 20 per file) |
 | `809a95ac3936` | Daily agent records maintenance | `40 22 * * *` | daily 22:40 | 14:40 / 15:40 | **No-agent script** | `script: records_maintenance.py` (memory, `decisions.jsonl`, `lessons.jsonl`, `health.jsonl`, reference docs) | `local` | 0 (local files only; the 23:50 UTC backup cron pushes afterward) | pre-change backups in `hermes_one/backups/records-maintenance/`; atomic writes preserve line order | exit 0 run complete and logs valid, 1 a JSONL log still invalid (schema error left untouched), 2 usage/I/O; report `hermes_one/reports/maintenance/records_maintenance_<YYYY-MM-DD>.md`; `--dry-run` for manual checks |
 | `4d991337313c` | Director daily decision summary | `30 8 * * *` | daily 08:30 | 00:30 / 01:30 | **No-agent script** | `script: director_daily_summary.py` (reads `decisions.jsonl` for the last complete UTC day) | `push,bot-chat:default` | 0 (local file only) | Hermes per-job run guard + direct digest write | exit 1 invalid log line (nothing written), 2 unreadable log or bad `--day` → `cron_incidents`; stdout = the digest; output `hermes_one/reports/director/daily_decisions_<day>.md`; `--day`, `--no-write`, `--json` for manual checks |
+| `0056d53bceea` | Director wake gate | `*/10 * * * *` | every 10 min | :00, :10, :20, :30, :40, :50 | **No-agent script** | `script: director_wake.py` + `helpers/config/director_wake.json` (plain-script trigger check, 0 LLM tokens on quiet ticks; on a trigger runs one bounded `hermes -p director chat --oneshot -Q --format text --max-turns 60 --run-budget 1500`) | `local` | 0 (read-only `kanban.db`, local git index, `gh pr list` only) | `/opt/data/state/director-wake.lock` (non-blocking, overlapping ticks skipped) + Hermes per-job run guard | quiet tick exits 0 with empty stdout + one log line `check result=quiet active=N triggers=none …`; wake failures recorded in `/opt/data/state/director-wake.json` (`last_wake_result`, `last_wake_rc`, `last_error_kind`) and retried next tick until `daily_cap` (6 provisional); cap reached logs `suppressed reason=daily_cap`; log `hermes_one/logs/director_wake.log` |
 | `8d548e868aab` | Kanban inbox ingestion | `20 * * * *` | hourly at :20 | :20 every hour | Agent + pre-run script | `script: inbox_precheck.py` (wake gate) + skill `drive-kanban-inbox` | `inbox` | 1 (`FIND_FILE` listing) when empty — agent skipped; 3–4 per pending `.md` file when it wakes | `/opt/data/state/inbox-precheck.lock` (pre-run `RunLock`) + per-run `inbox_state.py` lock `/opt/data/state/drive-inbox-state.json` | pre-run non-zero exit → tick recorded failed, agent not spawned; `[CRON_FAILURE]` first line on agent errors; 3-strike quarantine to `rejected/`; log `hermes_one/logs/inbox_precheck.log` + `drive_inbox.log` |
 | `35318e83e806` | Kanban board triage | `5 */2 * * *` | every 2 h at :05 | 22:05 (prev day) / 23:05 … | Agent | skills `kanban-board-triage`, `hermes-kanban-task-management`, `github` | `inbox` | 0 (no Drive prompt; `gh`/git only) | Hermes per-job run guard (non-blocking: a second tick logs `Job '…' already running — skipping`) + fire claim in `jobs.json` | provider errors recorded in `cron/usage_audit.jsonl` + `executions.db`; `cron_incidents` on repeated failures |
 | `bf06eea8ca08` | News for daystart | `0 8 * * 1-5` | weekdays 08:00 | 00:00 / 01:00 | Agent | none (prompt; web search watchlist) | `push,bot-chat:default` | 0 | Hermes per-job run guard | failure delivered to `deliver` target; `failure_streak`/`cron_incidents` |
@@ -33,8 +34,11 @@ an (hour, minute) slot**, so the provider's `HTTP 429: subscription allows 1
 request at a time` guard is not provoked by simultaneous fires. Script jobs
 (`01:00` pre-flight, `09:00` daily system report, `06:15` daily Drive pull,
 `08:30` Director daily decision summary, `22:40` daily records maintenance,
-`23:50` daily lessons-log backup) use no LLM requests. A job that overruns into
-the next slot is the only remaining collision source — the per-job run guard
+`23:50` daily lessons-log backup) use no LLM requests. The Director wake gate
+(`*/10`) is also a no-agent script: quiet ticks make 0 LLM requests; only a
+trigger fires one bounded Director run (deduped 24 h per trigger signature,
+`daily_cap` 6 provisional), so it does not collide with the agent slots. A
+job that overruns into the next slot is the only remaining collision source — the per-job run guard
 prevents same-job stacking, and the triage cadence (`*/2`) leaves 115 minutes
 between ticks.
 
@@ -108,6 +112,40 @@ between ticks.
   without writing when the log has an invalid line. The 23:50 UTC backup pushes
   the updated log and `decisions-and-health-README.md` to Drive
   `Hermes/reference/`.
+- **Director wake gate (cron `0056d53bceea`, live since 2026-12-26 14:40 UTC):**
+  `helpers/scripts/director_wake.py` + config `helpers/config/director_wake.json`
+  runs every 10 minutes as a no-agent script (deliver `local`). Decides with
+  plain scripts only (0 LLM tokens): read-only `kanban.db`, local git unmerged
+  paths, open PRs via `gh pr list`. Quiet tick: exit 0, no stdout, one log line
+  `check result=quiet active=N triggers=none …`.
+  - Wakes the Director (one bounded `hermes -p director chat --query-file …
+    --oneshot -Q --format text --in /workspace/agent_tracker --max-turns 60
+    --run-budget 1500`) only on a trigger: `board_empty` (nothing in
+    triage/todo/ready/running/blocked/review), `card_stuck` (running heartbeat
+    older than `stale_running_seconds` = 1800 s), `card_failing`
+    (`consecutive_failures > 0` or `last_failure_error`), `repo_conflict`
+    (unmerged index paths or an open PR `CONFLICTING`), `repo_checks_failing`
+    (open PR with a failing check), `review_batch` (`review_batch_min` = 3
+    done cards since the last wake, or one older than
+    `review_max_age_seconds` = 6 h), `decision_needed` (blocked card). The
+    wake prompt tells the Director to read `docs/director-operating-rules.md`
+    first, then `docs/director-onboarding.md`, then the trigger evidence.
+  - Spending guard: `daily_cap` = **6 provisional** wakes per UTC day (owner
+    decision `t_4b33f188` sets the final value; `0` suppresses every wake),
+    persisted in `/opt/data/state/director-wake.json` and incremented before
+    the paid call; exceeding it suppresses the wake and logs
+    `suppressed reason=daily_cap`. Unchanged event triggers are deduped per
+    signature for `seen_ttl_seconds` (24 h). A failed Director call is recorded
+    (`last_wake_result`, `last_wake_rc`, `last_error_kind`) and retried on the
+    next tick; a non-blocking lock (`/opt/data/state/director-wake.lock`) skips
+    overlapping ticks. Log `/opt/data/hermes_one/logs/director_wake.log`
+    (rotated by `rotate_logs.py`).
+  - Manual checks: `python3 /opt/data/scripts/director_wake.py --dry-run`
+    (read-only trigger preview) and `--self-test` (offline fixtures).
+  - Live check 2026-12-26: first tick 14:40 UTC woke the Director once on
+    `decision_needed` (blocked `t_4b33f188`, rc=0, 658.8 s, `wakes_today=1`);
+    the 15:00 UTC tick was quiet after the 24 h trigger dedupe
+    (`check result=quiet active=5 triggers=none`, empty stdout).
 - **Local report ownership:** cron `ea0aeb679760` owns
   `/opt/data/hermes_one/reports/daily/` (`daily_system_<YYYY-MM-DD>.md` +
   `reports/snapshots/<YYYY-MM-DD>.json`); cron `e314bc598be1` owns
@@ -156,41 +194,6 @@ between ticks.
 
 ## Pending wiring (not live yet)
 
-- **Director wake gate** — `helpers/scripts/director_wake.py` + config
-  `helpers/config/director_wake.json` (not yet in the live cron table above;
-  the script must be merged to `main` first because cron resolves bare script
-  names through `/opt/data/scripts` → the live checkout, and adding a job
-  changes live `cron/jobs.json`):
-  - Runs every 10 minutes as a **no-agent script** (deliver `local`). Decides
-    with plain scripts only (0 LLM tokens): read-only `kanban.db`, local git
-    unmerged paths, open PRs via `gh pr list`. Quiet tick: exit 0, no stdout,
-    one log line.
-  - Wakes the Director (one bounded `hermes -p director chat --query-file …
-    --oneshot -Q --format text --in /workspace/agent_tracker --max-turns 60
-    --run-budget 1500`) only on a trigger: `board_empty` (nothing in
-    triage/todo/ready/running/blocked/review), `card_stuck` (running heartbeat
-    older than `stale_running_seconds` = 1800 s), `card_failing`
-    (`consecutive_failures > 0` or `last_failure_error`), `repo_conflict`
-    (unmerged index paths or an open PR `CONFLICTING`), `repo_checks_failing`
-    (open PR with a failing check), `review_batch` (`review_batch_min` = 3
-    done cards since the last wake, or one older than
-    `review_max_age_seconds` = 6 h), `decision_needed` (blocked card). The
-    wake prompt tells the Director to read `docs/director-operating-rules.md`
-    first, then `docs/director-onboarding.md`, then the trigger evidence.
-  - Spending guard: `daily_cap` = **6 provisional** wakes per UTC day (owner
-    decision `t_4b33f188` sets the final value; `0` suppresses every wake),
-    persisted in `/opt/data/state/director-wake.json` and incremented before
-    the paid call; exceeding it suppresses the wake and logs
-    `suppressed reason=daily_cap`. Unchanged event triggers are deduped per
-    signature for `seen_ttl_seconds` (24 h). A failed Director call is recorded
-    (`last_wake_result`, `last_wake_rc`, `last_error_kind`) and retried on the
-    next tick; a non-blocking lock (`/opt/data/state/director-wake.lock`) skips
-    overlapping ticks. Log `/opt/data/hermes_one/logs/director_wake.log`
-    (rotated by `rotate_logs.py`).
-  - Wire with:
-    `hermes cron create "*/10 * * * *" --name "Director wake gate" --script director_wake.py --no-agent --deliver local --timezone UTC`
-    (dry-run preview: `python3 /opt/data/scripts/director_wake.py --dry-run`;
-    offline check: `--self-test`).
 - **Idle backlog replenishment** — `helpers/scripts/backlog_replenish.py`
   (not yet in the live cron table above; the script must be merged to `main`
   first because cron resolves bare script names through `/opt/data/scripts` →

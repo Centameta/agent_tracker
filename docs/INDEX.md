@@ -137,7 +137,7 @@ bash docker/agent-dev/verify-tools.sh                      # All 29 tools verifi
 | `decisions_validate.py` / `decisions_append.py` | `python3` | Whole-file validator and validated append helper for `/opt/data/hermes_one/reference/decisions.jsonl`; `decisions-validate` pre-commit hook. Optional Director fields `timestamp` / `actor` / `action` (ISO 8601 UTC time, who decided, `task_created`/`priority_changed`/`plan_changed`/`other`); existing lines stay valid. |
 | `director_log_decision.py` | `python3` | One-step Director decision logging: fills `timestamp` (now, UTC), `date`, `actor` (`director`), `action`, `status`, `source` and appends through `decisions_append.append_decision` (validates first; exits 2 and writes nothing on any invalid input). |
 | `director_daily_summary.py` | `python3` | Cron `4d991337313c` (daily 08:30 UTC, no agent): renders the previous UTC day's Director decisions (`actor` `director`, or legacy `Director:` prefix) as a short plain-language owner digest; writes `hermes_one/reports/director/daily_decisions_<day>.md`; exit 1 invalid log line, 2 unreadable/bad `--day`. |
-| `director_wake.py` | `python3` | Deterministic Director wake gate + runner (every 10 min, no agent, deliver `local`; pending wiring until its PR merges): decides with plain scripts only (read-only `kanban.db`, local git unmerged paths, `gh pr list`) whether to wake the Director — triggers `board_empty`, `card_stuck`, `card_failing`, `repo_conflict`, `repo_checks_failing`, `review_batch`, `decision_needed` — then runs one bounded `hermes -p director chat` wake whose prompt names `docs/director-operating-rules.md`, then `docs/director-onboarding.md`, then the trigger. Daily cap (`daily_cap` in `helpers/config/director_wake.json`, 6 provisional until `t_4b33f188`) persisted in `/opt/data/state/director-wake.json`, counted before the call; cap reached suppresses and logs `suppressed reason=daily_cap`; `--dry-run`, `--self-test`. |
+| `director_wake.py` | `python3` | Deterministic Director wake gate + runner (cron `0056d53bceea`, every 10 min, no agent, deliver `local`): decides with plain scripts only (read-only `kanban.db`, local git unmerged paths, `gh pr list`) whether to wake the Director — triggers `board_empty`, `card_stuck`, `card_failing`, `repo_conflict`, `repo_checks_failing`, `review_batch`, `decision_needed` — then runs one bounded `hermes -p director chat` wake whose prompt names `docs/director-operating-rules.md`, then `docs/director-onboarding.md`, then the trigger. Daily cap (`daily_cap` in `helpers/config/director_wake.json`, 6 provisional until `t_4b33f188`) persisted in `/opt/data/state/director-wake.json`, counted before the call; cap reached suppresses and logs `suppressed reason=daily_cap`; `--dry-run`, `--self-test`. |
 | `health_validate.py` / `health_append.py` | `python3` | Whole-file validator and validated append helper for `/opt/data/hermes_one/reference/health.jsonl`; `health-validate` pre-commit hook. |
 | `health_weekly.py` | `python3` | Computes one ISO-week health line from `/opt/data/hermes_one/drive/kanban-reports` and appends it to `health.jsonl`; `--dry-run`, `--force`, `--json`. |
 | `hermes_health_scan.py` | `python3` | On-demand container inventory (toolsets, skills, plugins, MCP, scripts, cron, connector ledger, packages); `--json`; exit 1 when a check cannot complete. |
@@ -417,13 +417,14 @@ never belong in `jobs.json` or in helper defaults.
   `Hermes/reference/`; run it inside the container, or pass
   `--path`/`--decisions-path`/`--health-path` overrides on another host.
 
-### 3.4 Cron jobs (live `/opt/data/cron/jobs.json` — 13 jobs, 13 enabled, 0 paused; `updated_at` 2026-12-26T11:42:33Z)
+### 3.4 Cron jobs (live `/opt/data/cron/jobs.json` — 14 jobs, 14 enabled, 0 paused; `updated_at` 2026-12-26T15:00:51Z)
 
 | Job ID | Name | UTC schedule | Mode | Script / skills | Deliver | Purpose |
 | --- | --- | --- | --- | --- | --- | --- |
 | `327779e2fa11` | Daily pre-flight check | `0 1 * * *` | No-agent script | `publish_preflight.py` | `local` | Provider/gateway/repo fact sheet → Drive `kanban-reports/<date>/preflight-check.md` + `reports/preflight/`. |
 | `173533a81db1` | Drive pull (Hermes mirror) | `15 6 * * *` | No-agent script | `pull_drive.py` | `local` | Daily 06:15: mirror Drive `Hermes/` to `/opt/data/hermes_one/drive` (`changes.list` + daily folder refresh). |
 | `4d991337313c` | Director daily decision summary | `30 8 * * *` | No-agent script | `director_daily_summary.py` | `push,bot-chat:default` | Daily 08:30: plain-language digest of the previous UTC day's Director decisions from `decisions.jsonl` → `hermes_one/reports/director/daily_decisions_<day>.md` + owner chat. |
+| `0056d53bceea` | Director wake gate | `*/10 * * * *` | No-agent script | `director_wake.py` | `local` | Every 10 min: plain-script trigger check (0 LLM tokens; quiet ticks exit 0 silently) then one bounded `hermes -p director chat` wake on `board_empty`/`card_stuck`/`card_failing`/`repo_conflict`/`repo_checks_failing`/`review_batch`/`decision_needed`; `daily_cap` 6 provisional in `/opt/data/state/director-wake.json`; log `hermes_one/logs/director_wake.log`. |
 | `8d548e868aab` | Kanban inbox ingestion | `20 * * * *` | Agent + pre-run gate | `inbox_precheck.py` + skill `drive-kanban-inbox` | `inbox` | Hourly at :20: ingest Drive `kanban-inbox/pending/*.md` into Kanban cards (assigned `default`); empty ticks are silent. |
 | `35318e83e806` | Kanban board triage | `5 */2 * * *` | Agent + pre-run gate | `triage_precheck.py` + skills `kanban-board-triage`, `github` | `inbox` | Triage blocked cards, review/merge locally verified PRs, 4-slot status board. |
 | `bf06eea8ca08` | News for daystart | `0 8 * * 1-5` | Agent | prompt only | `push,bot-chat:default` | Weekday AI/tech/market news digest, deduped. |
@@ -457,9 +458,9 @@ Scheduling rules and pitfalls:
   the error path is the container path and the scheduler runs in the container.
   Rule: keep bare script names, merge the script to `main` before scheduling,
   and never rely on a script that exists only on a task branch.
-- `helpers/config/schedules.md` is a **snapshot** (2026-12-23 06:51 UTC, 11 jobs)
-  but still marks `151b2cce08f6` PAUSED while live `jobs.json` has it enabled;
-  regenerate it when jobs change. See §9 for current drift.
+- `helpers/config/schedules.md` is a **snapshot** (refreshed 2026-12-26 15:01 UTC,
+  14 jobs, incl. `0056d53bceea`); regenerate it whenever jobs change. See §9
+  for current drift.
 
 ### 3.5 Provider routing & fallback chain
 
@@ -586,11 +587,11 @@ with `docker compose exec hermes bash /workspace/agent_tracker/docker/agent-dev/
   needing review, or a blocked card waiting for a decision. The daily wake cap
   (provisional 6; owner decision `t_4b33f188`) lives in
   `/opt/data/state/director-wake.json`, is counted before the paid call, and
-  suppresses + logs `suppressed reason=daily_cap` when reached. **Not wired to
-  a live cron job yet** (the helper must merge to `main` first):
-  `hermes cron create "*/10 * * * *" --name "Director wake gate" --script director_wake.py --no-agent --deliver local --timezone UTC`.
-  It supersedes `backlog_replenish.py` for idle-board feeding — do not schedule
-  both; `backlog_replenish.py` stays unscheduled.
+  suppresses + logs `suppressed reason=daily_cap` when reached. **Live since
+  2026-12-26 14:40 UTC** as cron job `0056d53bceea`
+  (`*/10 * * * *`, no-agent, deliver `local`, timezone UTC; PR #46 merged as
+  `a84d72b`). It supersedes `backlog_replenish.py` for idle-board feeding — do
+  not schedule both; `backlog_replenish.py` stays unscheduled.
 - Idle backlog replenishment: `helpers/scripts/backlog_replenish.py` treats
   `ready == 0 and running == 0` as idle and runs one replenishment pass
   (roadmap/milestones, recent reports, open PRs/issues, active products, human
