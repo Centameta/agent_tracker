@@ -1064,6 +1064,7 @@ restart (do not restart automatically).
 | Need | Read |
 | --- | --- |
 | Agent operating contract | `/opt/data/SOUL.md` |
+| Director role, limits, and board guide | [`docs/director-onboarding.md`](director-onboarding.md) |
 | Kanban workflows, branching, Drive import, routines | skills `hermes-kanban-task-management`, `kanban-board-triage`, `drive-kanban-inbox`, `kanban-reporting`, `sdlc-review`, `github` (`/opt/data/skills/productivity/…`) |
 | Helper scripts + cron wiring | `helpers/scripts/README.md`, `helpers/config/schedules.md`, `helpers/tools/wrappers.json`, `helpers/connectors/connectors.json`, `helpers/plugins/inventory.md` |
 | Platform roadmap & security design | `ROADMAP.md`, `docs/architecture/platform-and-security.md`, `docs/runbooks/ubuntu-pilot.md` |
