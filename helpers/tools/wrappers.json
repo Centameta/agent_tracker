@@ -265,6 +265,31 @@
       ]
     },
     {
+      "name": "director_wake",
+      "kind": "script",
+      "path": "helpers/scripts/director_wake.py",
+      "runtime": "python3",
+      "purpose": "Deterministic Director wake gate + runner (free to decide, paid only on a trigger): reads kanban.db (read-only), local git index and open PRs via gh, fires only on board_empty, card_stuck, card_failing, repo_conflict, repo_checks_failing, review_batch or decision_needed, then runs one bounded `hermes -p director chat` wake with a prompt naming docs/director-operating-rules.md and docs/director-onboarding.md. Daily wake cap (provisional in helpers/config/director_wake.json) persisted in /opt/data/state/director-wake.json and counted before the call; exceeding it suppresses the wake and logs suppressed reason=daily_cap; unchanged event triggers are deduped for seen_ttl_seconds. --dry-run prints the trigger and why without invoking or writing; --json, --print-prompt, --no-github, --self-test.",
+      "invocation": "python3 helpers/scripts/director_wake.py [--dry-run] [--json] [--print-prompt] [--now ISO] [--no-github] [--self-test]",
+      "read_only_remote": true,
+      "writes": [
+        "/opt/data/state/director-wake.json ($DIRECTOR_WAKE_STATE)",
+        "/opt/data/state/director-wake-prompt.md",
+        "/opt/data/state/director-wake.lock",
+        "/opt/data/hermes_one/logs/director_wake.log ($DIRECTOR_WAKE_LOG)"
+      ],
+      "env_vars": [
+        "DIRECTOR_WAKE_CONFIG",
+        "DIRECTOR_WAKE_STATE",
+        "DIRECTOR_WAKE_LOG",
+        "DIRECTOR_WAKE_KANBAN_DB",
+        "KANBAN_DB_PATH",
+        "DIRECTOR_WAKE_LOCK",
+        "DIRECTOR_WAKE_HERMES_BIN"
+      ],
+      "used_by": []
+    },
+    {
       "name": "worktree",
       "kind": "script",
       "path": "helpers/scripts/worktree.sh",

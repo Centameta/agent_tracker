@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "daily_cap": 6,
+  "daily_cap_provisional": true,
+  "daily_cap_note": "Provisional starting value. The owner's final daily wake-up cap is decided in card t_4b33f188 and applied to this file by PR; set daily_cap to 0 to suppress every wake (kill switch).",
+  "active_statuses": ["triage", "todo", "ready", "running", "blocked", "review"],
+  "stale_running_seconds": 1800,
+  "review_batch_min": 3,
+  "review_max_age_seconds": 21600,
+  "seen_ttl_seconds": 86400,
+  "director_profile": "director",
+  "director_timeout_seconds": 1500,
+  "director_max_turns": 60,
+  "workspace": "/workspace",
+  "workdir": "/workspace/agent_tracker",
+  "rules_doc": "/workspace/agent_tracker/docs/director-operating-rules.md",
+  "onboarding_doc": "/workspace/agent_tracker/docs/director-onboarding.md",
+  "repos": ["agent_tracker", "nixy-edge"],
+  "github_org": "Centameta",
+  "github_enabled": true,
+  "gh_timeout_seconds": 20,
+  "hermes_bin": "/opt/hermes/bin/hermes"
+}

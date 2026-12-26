@@ -156,10 +156,51 @@ between ticks.
 
 ## Pending wiring (not live yet)
 
+- **Director wake gate** — `helpers/scripts/director_wake.py` + config
+  `helpers/config/director_wake.json` (not yet in the live cron table above;
+  the script must be merged to `main` first because cron resolves bare script
+  names through `/opt/data/scripts` → the live checkout, and adding a job
+  changes live `cron/jobs.json`):
+  - Runs every 10 minutes as a **no-agent script** (deliver `local`). Decides
+    with plain scripts only (0 LLM tokens): read-only `kanban.db`, local git
+    unmerged paths, open PRs via `gh pr list`. Quiet tick: exit 0, no stdout,
+    one log line.
+  - Wakes the Director (one bounded `hermes -p director chat --query-file …
+    --oneshot -Q --format text --in /workspace/agent_tracker --max-turns 60
+    --run-budget 1500`) only on a trigger: `board_empty` (nothing in
+    triage/todo/ready/running/blocked/review), `card_stuck` (running heartbeat
+    older than `stale_running_seconds` = 1800 s), `card_failing`
+    (`consecutive_failures > 0` or `last_failure_error`), `repo_conflict`
+    (unmerged index paths or an open PR `CONFLICTING`), `repo_checks_failing`
+    (open PR with a failing check), `review_batch` (`review_batch_min` = 3
+    done cards since the last wake, or one older than
+    `review_max_age_seconds` = 6 h), `decision_needed` (blocked card). The
+    wake prompt tells the Director to read `docs/director-operating-rules.md`
+    first, then `docs/director-onboarding.md`, then the trigger evidence.
+  - Spending guard: `daily_cap` = **6 provisional** wakes per UTC day (owner
+    decision `t_4b33f188` sets the final value; `0` suppresses every wake),
+    persisted in `/opt/data/state/director-wake.json` and incremented before
+    the paid call; exceeding it suppresses the wake and logs
+    `suppressed reason=daily_cap`. Unchanged event triggers are deduped per
+    signature for `seen_ttl_seconds` (24 h). A failed Director call is recorded
+    (`last_wake_result`, `last_wake_rc`, `last_error_kind`) and retried on the
+    next tick; a non-blocking lock (`/opt/data/state/director-wake.lock`) skips
+    overlapping ticks. Log `/opt/data/hermes_one/logs/director_wake.log`
+    (rotated by `rotate_logs.py`).
+  - Wire with:
+    `hermes cron create "*/10 * * * *" --name "Director wake gate" --script director_wake.py --no-agent --deliver local --timezone UTC`
+    (dry-run preview: `python3 /opt/data/scripts/director_wake.py --dry-run`;
+    offline check: `--self-test`).
 - **Idle backlog replenishment** — `helpers/scripts/backlog_replenish.py`
   (not yet in the live cron table above; the script must be merged to `main`
   first because cron resolves bare script names through `/opt/data/scripts` →
   the live checkout, and adding a job changes live `cron/jobs.json`):
+  - **Superseded for idle-board feeding by the Director wake gate — do not
+    schedule both.** `backlog_replenish.py` queues a templated card without
+    goal judgment; the Director wake gate wakes the Director on an empty board
+    (and on finished/stuck/blocked work) so planning and priorities stay with
+    the Director. Keep `backlog_replenish.py` unscheduled; retiring/archiving
+    it is a separate follow-up card.
   - Runs only when the board is idle (`ready == 0` and `running == 0`), then
     selects one highest-priority unblocked task from roadmap milestones,
     recent `kanban-reports/`, open PRs/issues and the active products, renders
