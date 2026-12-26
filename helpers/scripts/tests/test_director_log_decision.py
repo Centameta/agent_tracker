@@ -18,7 +18,9 @@ ARGS = [
 
 
 def _run(tmp_path, *extra):
-    return director.main(ARGS + ["--path", str(tmp_path / "decisions.jsonl"), *extra])
+    # Hermetic wake-state: never read the live /opt/data/state/director-wake.json in tests.
+    return director.main(ARGS + ["--path", str(tmp_path / "decisions.jsonl"),
+                                 "--wake-state", str(tmp_path / "no-wake-state.json"), *extra])
 
 
 def _first_record(path):
@@ -113,3 +115,62 @@ def test_appends_after_existing_lines_and_the_log_stays_valid(tmp_path):
     count, errors = validator.validate_file(path)
     assert count == 2
     assert errors == []
+
+
+# ---------------------------------------------------------------- covering-mode guard
+
+
+def _covering_state(tmp_path, active=True):
+    state = tmp_path / "director-wake.json"
+    state.write_text(json.dumps({
+        "version": 1, "day": "2026-12-26", "wakes_today": 1,
+        "cover_active": active, "cover_since_ts": 1798290000,
+        "cover_reason": "director_rate_limit", "cover_error_kind": "rate_limit",
+    }), encoding="utf-8")
+    return state
+
+
+@pytest.mark.parametrize("action", ["priority_changed", "plan_changed"])
+def test_covering_mode_refuses_priority_and_plan_changes(tmp_path, capsys, action):
+    path = tmp_path / "decisions.jsonl"
+    state = _covering_state(tmp_path, active=True)
+    argv = [*ARGS, "--action", action, "--path", str(path), "--wake-state", str(state)]
+    assert director.main(argv) == 2
+    err = capsys.readouterr().err
+    assert "refused: covering mode is active (Director unavailable)" in err
+    assert f"{action} needs the Director" in err
+    assert not path.exists(), "a refused covering decision must write nothing"
+
+
+def test_covering_mode_still_allows_covering_work_logged_as_default(tmp_path, capsys):
+    path = tmp_path / "decisions.jsonl"
+    state = _covering_state(tmp_path, active=True)
+    argv = [*ARGS, "--action", "task_created", "--actor", "default",
+            "--decision", "covering: created a small follow-up card for the stalled Drive inbox.",
+            "--path", str(path), "--wake-state", str(state)]
+    assert director.main(argv) == 0
+    assert "logged task_created" in capsys.readouterr().out
+    record = _first_record(path)
+    assert record["actor"] == "default" and record["action"] == "task_created"
+
+
+def test_priority_and_plan_changes_allowed_outside_covering_mode(tmp_path):
+    path = tmp_path / "decisions.jsonl"
+    state = _covering_state(tmp_path, active=False)
+    argv = [*ARGS, "--action", "priority_changed", "--path", str(path), "--wake-state", str(state)]
+    assert director.main(argv) == 0
+    assert _first_record(path)["action"] == "priority_changed"
+
+
+def test_covering_flag_reads_env_state_path_and_missing_file_is_not_covering(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "decisions.jsonl"
+    state = _covering_state(tmp_path, active=True)
+    monkeypatch.setenv("DIRECTOR_WAKE_STATE", str(state))
+    assert director.main([*ARGS, "--action", "plan_changed", "--path", str(path)]) == 2
+    assert "covering mode is active" in capsys.readouterr().err
+    assert not path.exists()
+
+    monkeypatch.setenv("DIRECTOR_WAKE_STATE", str(tmp_path / "absent.json"))
+    assert director.main([*ARGS, "--action", "plan_changed", "--path", str(path)]) == 0
+    assert _first_record(path)["action"] == "plan_changed"
+    assert director.covering_active(tmp_path / "absent.json") is False

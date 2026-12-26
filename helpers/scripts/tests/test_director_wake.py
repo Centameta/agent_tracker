@@ -394,22 +394,23 @@ def test_failing_checks_handles_check_runs_and_status_contexts():
 def test_failed_director_call_is_recorded_and_retried(tmp_path, monkeypatch, capsys):
     db = _make_db(tmp_path / "kanban.db", [])
     cfg = _write_config(tmp_path, daily_cap=2)
-    _stub_hermes(tmp_path, monkeypatch, rc=42, output="HTTP 429 rate limit exceeded\\n")
+    _stub_hermes(tmp_path, monkeypatch, rc=1, output="boom\\n")
     state_path = tmp_path / "director-wake.json"
     log_path = tmp_path / "director_wake.log"
 
     rc, _, _ = _run_main(tmp_path, cfg, db, state=state_path, log=log_path)
     assert rc == 0
     out = capsys.readouterr().out
-    assert "rc=42, result=failed" in out
+    assert "rc=1, result=failed" in out
     state = json.loads(state_path.read_text(encoding="utf-8"))
     assert state["wakes_today"] == 1
-    assert state["last_wake_result"] == "failed" and state["last_wake_rc"] == 42
-    assert state["last_error_kind"] == "rate_limit"
+    assert state["last_wake_result"] == "failed" and state["last_wake_rc"] == 1
+    assert state["last_error_kind"] == "error"
     assert state["last_review_ts"] is None
-    assert "wake result=failed rc=42 kind=rate_limit" in log_path.read_text(encoding="utf-8")
+    assert state["cover_active"] is False
+    assert "wake result=failed rc=1 kind=error" in log_path.read_text(encoding="utf-8")
 
-    # A failed wake retries on the next tick (board_empty is never marked seen).
+    # A generic (non rate-limit) failed wake retries on the next tick (board_empty is never marked seen).
     rc, _, _ = _run_main(tmp_path, cfg, db, state=state_path, log=log_path, now="2026-12-26T14:30:00Z")
     assert rc == 0
     state = json.loads(state_path.read_text(encoding="utf-8"))
@@ -491,7 +492,333 @@ def test_shipped_config_is_valid_and_cap_is_marked_provisional():
     assert cfg["daily_cap"] >= 1 and cfg["daily_cap_provisional"] is True
     assert cfg["active_statuses"] == ["triage", "todo", "ready", "running", "blocked", "review"]
     assert cfg["director_profile"] == "director"
+    assert cfg["cover_profile"] == "default"
+    assert cfg["cover_error_kinds"] == ["rate_limit"]
+    assert cfg["cover_refused_triggers"] == ["review_batch"]
+    assert cfg["cover_retry_seconds"] == 600
+
+
+def test_cover_config_values_are_validated(tmp_path, capsys):
+    db = _make_db(tmp_path / "kanban.db", [])
+    bad = _config(tmp_path, cover_retry_seconds=0)
+    p = tmp_path / "bad-cover.json"
+    p.write_text(json.dumps(bad), encoding="utf-8")
+    assert wake.main(["--config", str(p), "--db", str(db), "--dry-run"]) == 2
+    assert "cover_retry_seconds must be an integer >= 1" in capsys.readouterr().err
+    bad2 = _config(tmp_path, cover_error_kinds="rate_limit")
+    p2 = tmp_path / "bad-cover2.json"
+    p2.write_text(json.dumps(bad2), encoding="utf-8")
+    assert wake.main(["--config", str(p2), "--db", str(db), "--dry-run"]) == 2
+    assert "cover_error_kinds must be a list of non-empty strings" in capsys.readouterr().err
 
 
 def test_self_test_passes():
     assert wake.self_test() == 0
+
+
+# ---------------------------------------------------------------- covering mode (Director unavailable)
+
+
+def _write_profile_stub(script, director_rc=0, director_out="director done",
+                        cover_rc=0, cover_out="covered"):
+    """Write a hermes stub that branches on the -p profile argument ($2)."""
+    script.write_text(
+        "#!/bin/sh\n"
+        'profile="$2"\n'
+        'if [ "$profile" = "director" ]; then\n'
+        f'  printf "%s\\n" "$@" > "{script.parent / "director-args.txt"}"\n'
+        f'  printf "%s" "{director_out}"\n'
+        f"  exit {director_rc}\n"
+        "fi\n"
+        f'printf "%s\\n" "$@" > "{script.parent / "cover-args.txt"}"\n'
+        f'printf "%s" "{cover_out}"\n'
+        f"exit {cover_rc}\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    return script
+
+
+def _stub_hermes_profiles(tmp_path, monkeypatch, **kwargs):
+    script = _write_profile_stub(tmp_path / "fake-hermes-profiles", **kwargs)
+    monkeypatch.setenv("DIRECTOR_WAKE_HERMES_BIN", str(script))
+    return script, tmp_path / "director-args.txt", tmp_path / "cover-args.txt"
+
+
+def test_rate_limit_failure_triggers_covering_mode_and_logged_handover(tmp_path, monkeypatch, capsys):
+    db = _make_db(tmp_path / "kanban.db", [])
+    cfg = _write_config(tmp_path, daily_cap=6)
+    _, director_args, cover_args = _stub_hermes_profiles(
+        tmp_path, monkeypatch, director_rc=42, director_out="HTTP 429 rate limit exceeded")
+    state_path = tmp_path / "director-wake.json"
+    log_path = tmp_path / "director_wake.log"
+
+    rc, _, _ = _run_main(tmp_path, cfg, db, state=state_path, log=log_path)
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "covering mode - handover to default (director_rate_limit)" in out
+    assert "default agent covered (triggers=board_empty; rc=0, result=ok" in out
+
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert state["cover_active"] is True
+    assert state["cover_since_ts"] == int(NOW)
+    assert state["cover_reason"] == "director_rate_limit"
+    assert state["cover_error_kind"] == "rate_limit"
+    assert state["last_wake_result"] == "failed" and state["last_error_kind"] == "rate_limit"
+    assert state["cover_runs"] == 1 and state["last_cover_rc"] == 0 and state["last_cover_result"] == "ok"
+    assert state["wakes_today"] == 1
+    assert state["handovers"] == [{
+        "ts": int(NOW), "at": NOW_ISO, "to": "default", "reason": "director_rate_limit",
+        "triggers": ["board_empty"], "director_rc": 42, "error": "HTTP 429 rate limit exceeded",
+    }]
+
+    log = log_path.read_text(encoding="utf-8")
+    assert f"{NOW_ISO} handover to=default reason=director_rate_limit triggers=board_empty " \
+           f"director_rc=42 error='HTTP 429 rate limit exceeded'" in log
+    assert "wake result=failed rc=42 kind=rate_limit" in log
+    assert "cover result=ok rc=0" in log and "triggers=board_empty" in log
+
+    d_args = director_args.read_text(encoding="utf-8").splitlines()
+    assert d_args[:3] == ["-p", "director", "chat"]
+    c_args = cover_args.read_text(encoding="utf-8").splitlines()
+    assert c_args[:3] == ["-p", "default", "chat"]
+    assert "--query-file" in c_args and "--oneshot" in c_args
+    assert c_args[c_args.index("--max-turns") + 1] == "25"
+    assert c_args[c_args.index("--run-budget") + 1] == "600"
+
+    prompt = (tmp_path / "director-cover-prompt.md").read_text(encoding="utf-8")
+    assert "/workspace/agent_tracker/docs/director-covering-mode.md" in prompt
+    assert "COVERING MODE (light mode only)" in prompt
+    assert "REFUSED in covering mode" in prompt
+    assert "priority changes" in prompt and "plan changes" in prompt
+    assert "hermes kanban edit --priority" in prompt
+    assert "--actor default" in prompt
+    assert "covering: deferred to Director" in prompt
+    assert "covering run #1" in prompt
+    assert "handover reason=director_rate_limit" in prompt
+
+
+def test_covering_retries_every_ten_minutes_and_logs_handover_back(tmp_path, monkeypatch, capsys):
+    db = _make_db(tmp_path / "kanban.db", [
+        {"id": "t_block", "title": "blocked card", "status": "blocked", "assignee": "default",
+         "block_kind": "needs_input", "block_recurrences": 0},
+        {"id": "t_ready", "title": "healthy ready card", "status": "ready", "assignee": "default"},
+    ])
+    cfg = _write_config(tmp_path, daily_cap=6)
+    script, director_args, cover_args = _stub_hermes_profiles(
+        tmp_path, monkeypatch, director_rc=42, director_out="HTTP 429 rate limit exceeded")
+    state_path = tmp_path / "director-wake.json"
+    log_path = tmp_path / "director_wake.log"
+
+    # Tick 1: trigger fires, Director is rate-limited -> covering mode + handover to default + cover run.
+    rc, _, _ = _run_main(tmp_path, cfg, db, state=state_path, log=log_path)
+    assert rc == 0
+    capsys.readouterr()
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert state["cover_active"] is True and state["cover_runs"] == 1 and state["wakes_today"] == 1
+    assert cover_args.exists()
+
+    # Tick 2 (+60 s): retry window not elapsed, the event trigger was deduped by the cover run.
+    director_args.unlink()
+    cover_args.unlink()
+    rc, _, _ = _run_main(tmp_path, cfg, db, state=state_path, log=log_path, now="2026-12-26T14:21:00Z")
+    assert rc == 0 and capsys.readouterr().out == ""
+    assert not director_args.exists() and not cover_args.exists()
+    assert "check result=covering active=2 triggers=none" in log_path.read_text(encoding="utf-8")
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert state["wakes_today"] == 1 and state["cover_active"] is True
+
+    # Tick 3 (+600 s): the Director is retried; a successful call hands control back.
+    _write_profile_stub(script, director_rc=0, director_out="director back")
+    rc, _, _ = _run_main(tmp_path, cfg, db, state=state_path, log=log_path, now="2026-12-26T14:30:00Z")
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "covering mode ended - Director recovered" in out
+    assert "handover back to Director logged" in out
+    assert director_args.exists() and not cover_args.exists()
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert state["cover_active"] is False
+    assert state["cover_since_ts"] is None and state["cover_reason"] is None
+    assert state["wakes_today"] == 2 and state["last_ok_ts"] == int(wake.parse_now("2026-12-26T14:30:00Z"))
+    assert state["last_wake_result"] == "ok" and state["last_director_retry_rc"] == 0
+    assert [h["to"] for h in state["handovers"]] == ["default", "director"]
+    assert state["handovers"][1]["reason"] == "director_recovered"
+    assert state["handovers"][1]["covering_since"] == NOW_ISO
+    assert state["handovers"][1]["covered_for_s"] == 600
+    assert state["handovers"][1]["cover_runs"] == 1
+
+    log = log_path.read_text(encoding="utf-8")
+    assert "2026-12-26T14:30:00Z handover to=director reason=director_recovered triggers=decision_needed " \
+           f"covering_since={NOW_ISO} covered_for_s=600 cover_runs=1 director_rc=0" in log
+    assert "wake result=ok rc=0" in log and "recovery=yes" in log
+    recovery_prompt = (tmp_path / "director-wake-prompt.md").read_text(encoding="utf-8")
+    assert "RECOVERY: covering mode was active" in recovery_prompt
+
+    # Tick 4 (+660 s): normal operation restored - quiet tick, no covering line, no calls.
+    director_args.unlink()
+    rc, _, _ = _run_main(tmp_path, cfg, db, state=state_path, log=log_path, now="2026-12-26T14:31:00Z")
+    assert rc == 0 and capsys.readouterr().out == ""
+    assert not director_args.exists() and not cover_args.exists()
+    assert "check result=quiet" in log_path.read_text(encoding="utf-8")
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert state["wakes_today"] == 2 and state["cover_active"] is False
+
+    # Tick 5 (+720 s): a fresh trigger wakes the Director normally (not the cover agent).
+    con = sqlite3.connect(db)
+    con.execute("insert into tasks (id,title,status,assignee,created_at,block_kind,block_recurrences) "
+                "values ('t_block2','another blocked card','blocked','default',?, 'needs_input', 0)",
+                (int(NOW),))
+    con.commit()
+    con.close()
+    rc, _, _ = _run_main(tmp_path, cfg, db, state=state_path, log=log_path, now="2026-12-26T14:32:00Z")
+    out = capsys.readouterr().out
+    assert rc == 0 and "woke Director" in out and "covering" not in out
+    assert director_args.exists() and not cover_args.exists()
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert state["wakes_today"] == 3 and state["cover_active"] is False
+
+
+def test_covering_retry_failure_keeps_covering_and_does_not_consume_cap(tmp_path, monkeypatch, capsys):
+    db = _make_db(tmp_path / "kanban.db", [])
+    cfg = _write_config(tmp_path, daily_cap=6)
+    _, director_args, cover_args = _stub_hermes_profiles(
+        tmp_path, monkeypatch, director_rc=42, director_out="HTTP 429 rate limit exceeded")
+    state_path = tmp_path / "director-wake.json"
+    log_path = tmp_path / "director_wake.log"
+    state_path.write_text(json.dumps({
+        "version": 1, "day": DAY, "wakes_today": 1, "seen": {},
+        "cover_active": True, "cover_since_ts": int(NOW) - 300, "cover_reason": "director_rate_limit",
+        "cover_error_kind": "rate_limit", "last_director_retry_ts": int(NOW) - 600, "cover_runs": 1,
+        "handovers": [{"ts": int(NOW) - 300, "at": "x", "to": "default",
+                       "reason": "director_rate_limit", "triggers": ["board_empty"]}],
+    }), encoding="utf-8")
+
+    rc, _, _ = _run_main(tmp_path, cfg, db, state=state_path, log=log_path)
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "covering mode - Director retry failed (rc=42, kind=rate_limit)" in out
+    assert "default agent covered (triggers=board_empty" in out
+    assert director_args.exists() and cover_args.exists()
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert state["cover_active"] is True
+    assert state["wakes_today"] == 1, "a rate-limit retry spent nothing and must not consume the cap"
+    assert state["last_director_retry_rc"] == 42 and state["last_director_retry_result"] == "failed"
+    assert state["cover_runs"] == 2 and state["last_cover_rc"] == 0
+    log = log_path.read_text(encoding="utf-8")
+    assert "cover retry result=failed rc=42 kind=rate_limit" in log
+    assert "handover" not in log, "still covering: no second handover is logged"
+
+
+def test_covering_retry_is_suppressed_when_daily_cap_is_reached(tmp_path, monkeypatch, capsys):
+    db = _make_db(tmp_path / "kanban.db", [])
+    cfg = _write_config(tmp_path, daily_cap=2)
+    _, director_args, cover_args = _stub_hermes_profiles(tmp_path, monkeypatch)
+    state_path = tmp_path / "director-wake.json"
+    log_path = tmp_path / "director_wake.log"
+    state_path.write_text(json.dumps({
+        "version": 1, "day": DAY, "wakes_today": 2, "seen": {},
+        "cover_active": True, "cover_since_ts": int(NOW) - 600, "cover_reason": "director_rate_limit",
+        "cover_error_kind": "rate_limit", "last_director_retry_ts": int(NOW) - 600, "cover_runs": 0,
+        "handovers": [],
+    }), encoding="utf-8")
+
+    rc, _, _ = _run_main(tmp_path, cfg, db, state=state_path, log=log_path)
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert not director_args.exists(), "the daily cap still guards paid Director calls"
+    assert cover_args.exists(), "the free cover agent still runs"
+    assert "cover retry suppressed reason=daily_cap" in log_path.read_text(encoding="utf-8")
+    assert "Director retry" not in out and "handover to" not in out
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert state["wakes_today"] == 2 and state["cover_active"] is True
+
+
+def test_covering_mode_refuses_strategy_trigger_review_batch(tmp_path, monkeypatch, capsys):
+    db = _make_db(tmp_path / "kanban.db", [
+        {"id": "t_ready", "title": "healthy ready card", "status": "ready", "assignee": "default"},
+        {"id": "t_d1", "title": "done one", "status": "done", "assignee": "default", "completed_at": int(NOW) - 60},
+        {"id": "t_d2", "title": "done two", "status": "done", "assignee": "default", "completed_at": int(NOW) - 50},
+        {"id": "t_d3", "title": "done three", "status": "done", "assignee": "default", "completed_at": int(NOW) - 40},
+    ])
+    cfg = _write_config(tmp_path, review_batch_min=3)
+    _, director_args, cover_args = _stub_hermes_profiles(tmp_path, monkeypatch)
+    state_path = tmp_path / "director-wake.json"
+    log_path = tmp_path / "director_wake.log"
+    state_path.write_text(json.dumps({
+        "version": 1, "day": DAY, "wakes_today": 1, "seen": {}, "last_review_ts": int(NOW) - 3600,
+        "cover_active": True, "cover_since_ts": int(NOW) - 60, "cover_reason": "director_rate_limit",
+        "cover_error_kind": "rate_limit", "last_director_retry_ts": int(NOW), "cover_runs": 0,
+        "handovers": [],
+    }), encoding="utf-8")
+
+    rc, _, _ = _run_main(tmp_path, cfg, db, state=state_path, log=log_path)
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "cover refused for review_batch (covering mode limits; deferred to the Director)" in out
+    assert not director_args.exists() and not cover_args.exists()
+    assert "cover refused reason=covering_mode_limits triggers=review_batch" in log_path.read_text(encoding="utf-8")
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert state["cover_runs"] == 0 and state["seen"] == {}
+
+
+def test_dry_run_prints_covering_mode_and_cover_prompt(tmp_path, monkeypatch, capsys):
+    db = _make_db(tmp_path / "kanban.db", [])
+    cfg = _write_config(tmp_path, daily_cap=6)
+    state_path = tmp_path / "director-wake.json"
+    state_path.write_text(json.dumps({
+        "version": 1, "day": DAY, "wakes_today": 1, "seen": {},
+        "cover_active": True, "cover_since_ts": int(NOW) - 120, "cover_reason": "director_rate_limit",
+        "cover_error_kind": "rate_limit", "last_director_retry_ts": int(NOW) - 120, "cover_runs": 1,
+        "handovers": [],
+    }), encoding="utf-8")
+
+    rc, _, log_path = _run_main(tmp_path, cfg, db, "--dry-run", "--print-prompt", state=state_path)
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "covering mode: active since" in out and "reason=director_rate_limit" in out
+    assert "cover: would invoke default agent for board_empty" in out
+    assert "would wake: no (covering mode)" in out
+    assert "--- wake prompt ---" in out
+    assert "REFUSED in covering mode" in out and "priority changes" in out and "plan changes" in out
+    assert "COVERING MODE (light mode only)" in out
+    assert not log_path.exists(), "dry-run never writes"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert state["cover_active"] is True and state["cover_runs"] == 1
+
+
+def test_covering_dry_run_reports_retry_probe_due(tmp_path, capsys):
+    db = _make_db(tmp_path / "kanban.db", [
+        {"id": "t_ready", "title": "healthy ready card", "status": "ready", "assignee": "default"},
+    ])
+    cfg = _write_config(tmp_path, daily_cap=6)
+    state_path = tmp_path / "director-wake.json"
+    state_path.write_text(json.dumps({
+        "version": 1, "day": DAY, "wakes_today": 1, "seen": {},
+        "cover_active": True, "cover_since_ts": int(NOW) - 600, "cover_reason": "director_rate_limit",
+        "cover_error_kind": "rate_limit", "last_director_retry_ts": int(NOW) - 600, "cover_runs": 0,
+        "handovers": [],
+    }), encoding="utf-8")
+
+    rc, _, _ = _run_main(tmp_path, cfg, db, "--dry-run", "--json", state=state_path)
+    payload = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    assert payload["wake"] is True and payload["covering"]["active"] is True
+    assert payload["covering"]["retry_due"] is True and payload["covering"]["runs"] == 0
+    assert payload["triggers"] == []
+
+
+def test_cover_trigger_split_and_retry_window_helpers(tmp_path):
+    cfg = wake.validate_config(_config(tmp_path))
+    triggers = [
+        {"trigger": "board_empty"}, {"trigger": "review_batch"},
+        {"trigger": "decision_needed"}, {"trigger": "card_stuck"},
+    ]
+    allowed, deferred = wake.split_cover_triggers(triggers, cfg)
+    assert [t["trigger"] for t in allowed] == ["board_empty", "decision_needed", "card_stuck"]
+    assert [t["trigger"] for t in deferred] == ["review_batch"]
+    assert wake.cover_retry_due({}, NOW, 600) is True
+    assert wake.cover_retry_due({"last_director_retry_ts": int(NOW) - 539}, NOW, 600) is False
+    assert wake.cover_retry_due({"last_director_retry_ts": int(NOW) - 540}, NOW, 600) is True
+    assert wake.classify_error("You have reached your usage limit") == "rate_limit"
+    assert wake.classify_error("HTTP 429 Too Many Requests") == "rate_limit"
+    assert wake.classify_error("segmentation fault") == "error"
