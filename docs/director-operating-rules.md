@@ -176,3 +176,24 @@ python3 /opt/data/scripts/director_log_decision.py --task-id <id> \
 
 `director_daily_summary.py` (cron `4d991337313c`, 08:30 UTC) turns those
 records into the short daily summary for the owner.
+
+## 7. Covering mode (Director unavailable)
+
+When the Director's paid call fails with a usage or rate limit, the wake script
+(`helpers/scripts/director_wake.py`) records the failure and hands the Director
+role to the default agent in **light mode only** until a Director call succeeds
+again. The full instruction set — what the default agent may do, what is
+refused, how the handover is logged — is
+[director-covering-mode.md](director-covering-mode.md).
+
+In short:
+
+- The default agent keeps the board moving with small, safe tasks; it does not
+  change priorities or the plan and makes no big strategy calls.
+- `director_log_decision.py` refuses `priority_changed` and `plan_changed`
+  while covering (exit 2, nothing written); covering work is logged with
+  `--actor default` and a `covering:` prefix.
+- The script retries the Director every 10 minutes, logs every handover with
+  timestamp and reason (`handover to=default ...` / `handover to=director ...`)
+  in `/opt/data/hermes_one/logs/director_wake.log`, and returns control as soon
+  as a call succeeds.

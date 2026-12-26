@@ -17,12 +17,21 @@ One step:
       --decision "Created a card to fix the stalled Drive inbox." \\
       --why "The inbox stopped on a malformed file and nothing else was queued." \\
       --alternatives "Waiting for the owner; folding the fix into another card."
+
+Covering-mode guard: while the wake script is in covering mode (the Director's
+paid call failed with a usage or rate limit; `cover_active: true` in
+/opt/data/state/director-wake.json, override with `--wake-state` or
+`$DIRECTOR_WAKE_STATE`), this logger REFUSES `priority_changed` and
+`plan_changed` with exit 2 and writes nothing: priority and plan changes need
+the Director. Covering decisions stay loggable with `--actor default` and
+action `task_created` or `other`.
 """
 from __future__ import annotations
 
 import argparse
 import datetime as dt
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -36,6 +45,26 @@ import decisions_validate as dv  # noqa: E402
 
 VERSION = "1.0.0"
 DEFAULT_ACTOR = "director"
+COVER_REFUSED_ACTIONS = ("priority_changed", "plan_changed")
+
+
+def default_wake_state_path() -> Path:
+    """Path of the wake script's state file (covering-mode flag lives there)."""
+    override = os.environ.get("DIRECTOR_WAKE_STATE")
+    if override:
+        return Path(override)
+    home = Path(os.environ.get("HERMES_HOME", "/opt/data"))
+    return home / "state" / "director-wake.json"
+
+
+def covering_active(path: str | Path | None = None) -> bool:
+    """True when the wake script's state file says covering mode is active."""
+    p = Path(path) if path else default_wake_state_path()
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return bool(isinstance(raw, dict) and raw.get("cover_active"))
 
 
 def utc_now_iso(moment: dt.datetime | None = None) -> str:
@@ -98,6 +127,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--source", default="agent", help="one of: " + ", ".join(dv.ALLOWED_SOURCES))
     parser.add_argument("--supersedes", help="optional '<date> <task_id>' of the older line this replaces")
     parser.add_argument("--path", help=f"decisions.jsonl path (default: ${dv.ENV_PATH} or {dv.DEFAULT_DECISIONS_PATH})")
+    parser.add_argument("--wake-state", help="director-wake state file read for the covering-mode guard "
+                                             "(default: $DIRECTOR_WAKE_STATE or /opt/data/state/director-wake.json)")
     parser.add_argument("--dry-run", action="store_true", help="print the line without writing")
     parser.add_argument("--json", action="store_true", help="print a JSON result")
     parser.add_argument("--version", action="version", version=f"director_log_decision {VERSION}")
@@ -106,6 +137,14 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
+    if args.action in COVER_REFUSED_ACTIONS and covering_active(args.wake_state):
+        print(
+            "director-log-decision: refused: covering mode is active (Director unavailable); "
+            f"{args.action} needs the Director. Leave the decision for the Director and log covering "
+            "work with --actor default --action other (or task_created).",
+            file=sys.stderr,
+        )
+        return 2
     path = dv.resolve_path(args.path)
     record = build_director_record(
         task_id=args.task_id,

@@ -234,14 +234,15 @@
       "kind": "script",
       "path": "helpers/scripts/director_log_decision.py",
       "runtime": "python3",
-      "purpose": "One-step Director decision logging: fills timestamp (now, UTC), date, actor (director), action (task_created/priority_changed/plan_changed/other), status and source, then appends through decisions_append.append_decision after decisions_validate accepts the record and the existing log. Exits 2 and writes nothing on any invalid input; append-only.",
-      "invocation": "python3 helpers/scripts/director_log_decision.py --action <task_created|priority_changed|plan_changed|other> --task-id <id> --decision '<what>' --why '<why>' --alternatives '<not chosen>'",
+      "purpose": "One-step Director decision logging: fills timestamp (now, UTC), date, actor (director), action (task_created/priority_changed/plan_changed/other), status and source, then appends through decisions_append.append_decision after decisions_validate accepts the record and the existing log. Exits 2 and writes nothing on any invalid input; append-only. Covering-mode guard: while the wake script is covering (cover_active true in /opt/data/state/director-wake.json) it refuses priority_changed and plan_changed (exit 2, nothing written); covering work stays loggable with --actor default --action task_created|other.",
+      "invocation": "python3 helpers/scripts/director_log_decision.py --action <task_created|priority_changed|plan_changed|other> --task-id <id> --decision '<what>' --why '<why>' --alternatives '<not chosen>' [--actor default] [--wake-state PATH]",
       "read_only_remote": true,
       "writes": [
         "$DECISIONS_PATH (default /opt/data/hermes_one/reference/decisions.jsonl)"
       ],
       "env_vars": [
-        "DECISIONS_PATH"
+        "DECISIONS_PATH",
+        "DIRECTOR_WAKE_STATE"
       ],
       "used_by": []
     },
@@ -269,12 +270,13 @@
       "kind": "script",
       "path": "helpers/scripts/director_wake.py",
       "runtime": "python3",
-      "purpose": "Deterministic Director wake gate + runner (free to decide, paid only on a trigger): reads kanban.db (read-only), local git index and open PRs via gh, fires only on board_empty, card_stuck, card_failing, repo_conflict, repo_checks_failing, review_batch or decision_needed, then runs one bounded `hermes -p director chat` wake with a prompt naming docs/director-operating-rules.md and docs/director-onboarding.md. Daily wake cap (provisional in helpers/config/director_wake.json) persisted in /opt/data/state/director-wake.json and counted before the call; exceeding it suppresses the wake and logs suppressed reason=daily_cap; unchanged event triggers are deduped for seen_ttl_seconds. --dry-run prints the trigger and why without invoking or writing; --json, --print-prompt, --no-github, --self-test.",
+      "purpose": "Deterministic Director wake gate + runner (free to decide, paid only on a trigger): reads kanban.db (read-only), local git index and open PRs via gh, fires only on board_empty, card_stuck, card_failing, repo_conflict, repo_checks_failing, review_batch or decision_needed, then runs one bounded `hermes -p director chat` wake with a prompt naming docs/director-operating-rules.md and docs/director-onboarding.md. Daily wake cap (provisional in helpers/config/director_wake.json) persisted in /opt/data/state/director-wake.json and counted before the call; exceeding it suppresses the wake and logs suppressed reason=daily_cap; unchanged event triggers are deduped for seen_ttl_seconds. Covering mode: when the Director call fails with a usage or rate-limit error it records the failure, logs `handover to=default reason=director_rate_limit ...`, invokes the default agent in light mode only (`hermes -p default chat`, prompt naming docs/director-covering-mode.md; priority/plan changes refused, strategy triggers such as review_batch deferred), retries the Director every cover_retry_seconds (600), and logs `handover to=director reason=director_recovered ...` when a call succeeds and normal operation resumes. --dry-run prints the trigger, covering state and why without invoking or writing; --json, --print-prompt, --no-github, --self-test (33 assertions).",
       "invocation": "python3 helpers/scripts/director_wake.py [--dry-run] [--json] [--print-prompt] [--now ISO] [--no-github] [--self-test]",
       "read_only_remote": true,
       "writes": [
         "/opt/data/state/director-wake.json ($DIRECTOR_WAKE_STATE)",
         "/opt/data/state/director-wake-prompt.md",
+        "/opt/data/state/director-cover-prompt.md",
         "/opt/data/state/director-wake.lock",
         "/opt/data/hermes_one/logs/director_wake.log ($DIRECTOR_WAKE_LOG)"
       ],

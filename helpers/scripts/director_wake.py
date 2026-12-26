@@ -26,6 +26,21 @@ signature per seen_ttl_seconds (24 h), so a persistent condition does not wake
 every tick. Exceeding the cap suppresses the wake and logs
 ``suppressed reason=daily_cap``.
 
+Covering mode (Director unavailable): when the Director's paid call fails with a
+usage or rate-limit error (``cover_error_kinds``, default ``rate_limit``), the
+failure is recorded and the script hands the Director role to the default agent
+in light mode only. The covering instruction set is docs/director-covering-mode.md;
+the default agent may keep the board moving with small, safe tasks but must not
+change priorities or the plan (the decision logger refuses priority_changed and
+plan_changed while covering, and strategy triggers in ``cover_refused_triggers``
+are never routed to the cover agent). Every handover is logged with timestamp
+and reason (``handover to=default ...`` / ``handover to=director ...``). While
+covering, the script retries the Director every ``cover_retry_seconds`` (10 min,
+one bounded ``hermes -p default chat`` covering run per tick when a trigger
+fired); as soon as a Director call succeeds it logs the handover back and
+normal operation resumes. A failed rate-limit retry does not consume the daily
+wake cap (it spent nothing); a successful retry counts as a wake.
+
 State: /opt/data/state/director-wake.json
 Log:   /opt/data/hermes_one/logs/director_wake.log
 Lock:  /opt/data/state/director-wake.lock (non-blocking flock; an overlapping tick skips)
@@ -83,6 +98,17 @@ REQUIRED_CONFIG_KEYS = (
     "director_timeout_seconds", "director_max_turns", "workspace", "workdir",
     "rules_doc", "onboarding_doc", "repos", "github_org",
 )
+
+COVER_RETRY_JITTER_SECONDS = 60
+COVER_DEFAULTS: dict[str, Any] = {
+    "cover_profile": "default",
+    "cover_max_turns": 25,
+    "cover_timeout_seconds": 600,
+    "cover_retry_seconds": 600,
+    "cover_doc": "/workspace/agent_tracker/docs/director-covering-mode.md",
+    "cover_error_kinds": ["rate_limit"],
+    "cover_refused_triggers": ["review_batch"],
+}
 
 FAILING_CONCLUSIONS = {"FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR", "ACTION_REQUIRED"}
 FAILING_STATES = {"FAILURE", "ERROR"}
@@ -167,9 +193,20 @@ def validate_config(raw: Any) -> dict[str, Any]:
     cfg.setdefault("gh_timeout_seconds", 20)
     cfg.setdefault("hermes_bin", DEFAULT_HERMES_BIN)
     cfg.setdefault("daily_cap_provisional", False)
+    for key, value in COVER_DEFAULTS.items():
+        cfg.setdefault(key, value)
     _require(isinstance(cfg["github_enabled"], bool), "github_enabled must be a boolean")
     _require(isinstance(cfg["gh_timeout_seconds"], int) and cfg["gh_timeout_seconds"] > 0,
              "gh_timeout_seconds must be an integer > 0")
+    for key in ("cover_profile", "cover_doc"):
+        _require(isinstance(cfg[key], str) and bool(cfg[key].strip()), f"{key} must be a non-empty string")
+    for key in ("cover_max_turns", "cover_timeout_seconds", "cover_retry_seconds"):
+        _require(isinstance(cfg[key], int) and not isinstance(cfg[key], bool) and cfg[key] >= 1,
+                 f"{key} must be an integer >= 1")
+    for key in ("cover_error_kinds", "cover_refused_triggers"):
+        _require(isinstance(cfg[key], list)
+                 and all(isinstance(s, str) and s.strip() for s in cfg[key]),
+                 f"{key} must be a list of non-empty strings")
     return cfg
 
 
@@ -207,6 +244,20 @@ def fresh_state() -> dict[str, Any]:
         "last_error": None,
         "last_ok_ts": None,
         "last_review_ts": None,
+        "cover_active": False,
+        "cover_since_ts": None,
+        "cover_reason": None,
+        "cover_error_kind": None,
+        "last_director_retry_ts": None,
+        "last_director_retry_rc": None,
+        "last_director_retry_result": None,
+        "last_cover_ts": None,
+        "last_cover_rc": None,
+        "last_cover_result": None,
+        "last_cover_duration_s": None,
+        "last_cover_error": None,
+        "cover_runs": 0,
+        "handovers": [],
         "seen": {},
     }
 
@@ -222,6 +273,8 @@ def load_state(path: Path | str) -> dict[str, Any]:
         state.update(raw)
     if not isinstance(state.get("seen"), dict):
         state["seen"] = {}
+    if not isinstance(state.get("handovers"), list):
+        state["handovers"] = []
     return state
 
 
@@ -233,7 +286,7 @@ def save_state(path: Path | str, state: dict[str, Any]) -> None:
     os.replace(tmp, p)
 
 
-def log_line(path: Path | str, text: str) -> None:
+def log_line(path: Path | str, text: str, ts: Optional[float] = None) -> None:
     p = Path(path)
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -244,7 +297,7 @@ def log_line(path: Path | str, text: str) -> None:
         except Exception:
             pass
         with p.open("a", encoding="utf-8") as fh:
-            fh.write(f"{iso(utcnow())} {text}\n")
+            fh.write(f"{iso(ts if ts is not None else utcnow())} {text}\n")
     except OSError:
         pass
 
@@ -501,19 +554,30 @@ def hermes_bin(config: dict[str, Any]) -> str:
     return shutil.which("hermes") or configured or DEFAULT_HERMES_BIN
 
 
-def director_command(config: dict[str, Any], prompt_path: Path) -> list[str]:
+def _profile_command(config: dict[str, Any], profile: str, prompt_path: Path,
+                     max_turns: int, timeout_seconds: int) -> list[str]:
     return [
         hermes_bin(config),
-        "-p", config["director_profile"],
+        "-p", profile,
         "chat",
         "--query-file", str(prompt_path),
         "--oneshot",
         "-Q",
         "--format", "text",
         "--in", config["workdir"],
-        "--max-turns", str(config["director_max_turns"]),
-        "--run-budget", str(config["director_timeout_seconds"]),
+        "--max-turns", str(max_turns),
+        "--run-budget", str(timeout_seconds),
     ]
+
+
+def director_command(config: dict[str, Any], prompt_path: Path) -> list[str]:
+    return _profile_command(config, config["director_profile"], prompt_path,
+                            int(config["director_max_turns"]), int(config["director_timeout_seconds"]))
+
+
+def cover_command(config: dict[str, Any], prompt_path: Path) -> list[str]:
+    return _profile_command(config, config["cover_profile"], prompt_path,
+                            int(config["cover_max_turns"]), int(config["cover_timeout_seconds"]))
 
 
 def classify_error(output: str) -> str:
@@ -522,9 +586,8 @@ def classify_error(output: str) -> str:
     return "error"
 
 
-def invoke_director(config: dict[str, Any], prompt_path: Path, *, run_cmd: Optional[Callable[..., Any]] = None) -> dict[str, Any]:
-    cmd = director_command(config, prompt_path)
-    timeout = int(config["director_timeout_seconds"]) + 60
+def invoke_profile(cmd: list[str], timeout: int, *, workdir: Optional[str] = None,
+                   run_cmd: Optional[Callable[..., Any]] = None) -> dict[str, Any]:
     started = time.monotonic()
     output = ""
     if run_cmd is not None:
@@ -535,10 +598,10 @@ def invoke_director(config: dict[str, Any], prompt_path: Path, *, run_cmd: Optio
         rc = int(getattr(proc, "returncode", 1))
         output = (getattr(proc, "stdout", "") or "") + "\n" + (getattr(proc, "stderr", "") or "")
     else:
-        workdir = config["workdir"] if os.path.isdir(config["workdir"]) else None
+        cwd = workdir if workdir and os.path.isdir(workdir) else None
         try:
             proc = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=timeout, cwd=workdir,
+                cmd, capture_output=True, text=True, timeout=timeout, cwd=cwd,
                 stdin=subprocess.DEVNULL,
             )
         except subprocess.TimeoutExpired as exc:
@@ -557,6 +620,18 @@ def invoke_director(config: dict[str, Any], prompt_path: Path, *, run_cmd: Optio
     return _invocation(cmd, rc, result, started, output, kind)
 
 
+def invoke_director(config: dict[str, Any], prompt_path: Path, *, run_cmd: Optional[Callable[..., Any]] = None) -> dict[str, Any]:
+    cmd = director_command(config, prompt_path)
+    timeout = int(config["director_timeout_seconds"]) + 60
+    return invoke_profile(cmd, timeout, workdir=config["workdir"], run_cmd=run_cmd)
+
+
+def invoke_cover(config: dict[str, Any], prompt_path: Path, *, run_cmd: Optional[Callable[..., Any]] = None) -> dict[str, Any]:
+    cmd = cover_command(config, prompt_path)
+    timeout = int(config["cover_timeout_seconds"]) + 60
+    return invoke_profile(cmd, timeout, workdir=config["workdir"], run_cmd=run_cmd)
+
+
 def _invocation(cmd: list[str], rc: int, result: str, started: float, output: str,
                 kind: Optional[str]) -> dict[str, Any]:
     duration = round(time.monotonic() - started, 1)
@@ -572,10 +647,21 @@ def _invocation(cmd: list[str], rc: int, result: str, started: float, output: st
 
 
 def build_prompt(config: dict[str, Any], triggers: list[dict[str, Any]], board: dict[str, int],
-                 now: float, used: int, cap: int) -> str:
+                 now: float, used: int, cap: int,
+                 covering_since: Optional[float] = None, recovery: bool = False) -> str:
     lines = [
         "You are the Director. This is an automated wake-up from director_wake.py "
         "(a deterministic trigger, not a message from a human).",
+    ]
+    if recovery and covering_since is not None:
+        lines.extend([
+            "",
+            f"RECOVERY: covering mode was active from {iso(covering_since)} to {iso(now)} because your "
+            "paid model call failed with a usage or rate limit. The default agent covered the Director "
+            "role in light mode only (no priority or plan changes). Control has just returned to you: "
+            "check what the covering runs did and resume normal operation.",
+        ])
+    lines.extend([
         "",
         "Read these first, in this order:",
         f"1. {config['rules_doc']} - normative operating rules (authority, hard limits, "
@@ -588,7 +674,9 @@ def build_prompt(config: dict[str, Any], triggers: list[dict[str, Any]], board: 
         "/opt/data/scripts/director_log_decision.py.",
         "",
         f"Wake trigger(s) at {iso(now)}:",
-    ]
+    ])
+    if not triggers:
+        lines.append("- [recovery] no trigger is currently firing; this wake restores Director control.")
     for trig in triggers:
         lines.append(f"- [{trig['trigger']}] {trig['why']}")
         for item in (trig.get("evidence") or [])[:8]:
@@ -604,6 +692,113 @@ def build_prompt(config: dict[str, Any], triggers: list[dict[str, Any]], board: 
         "obey the operating rules.",
     ])
     return "\n".join(lines) + "\n"
+
+
+def build_cover_prompt(config: dict[str, Any], triggers: list[dict[str, Any]],
+                       deferred: list[dict[str, Any]], board: dict[str, int], now: float,
+                       covering_since: Optional[float], reason: Optional[str],
+                       cover_runs: int, used: int, cap: int) -> str:
+    """Prompt for the default agent covering the Director role in light mode only."""
+    lines = [
+        "You are the default agent covering the Director role in COVERING MODE (light mode only). "
+        "This is an automated call from director_wake.py: the Director's paid model call failed "
+        "with a usage or rate limit, so control was handed to you until it recovers.",
+        "",
+        "Read these first, in this order:",
+        f"1. {config['cover_doc']} - covering-mode instruction set (what you may do and what is refused).",
+        f"2. {config['rules_doc']} - Director operating rules (authority, hard limits, document priority).",
+        f"3. {config['onboarding_doc']} - system map and board mechanics.",
+        "",
+        "COVERING MODE IS LIGHT MODE ONLY: keep the Kanban board moving and do small, safe tasks.",
+        "Allowed: comment on cards, run or close small safe tasks already on the board, reclaim or "
+        "retry stuck/failed runs, close no-op cards, create small follow-up cards for obvious small "
+        "fixes, routine merges that already passed review with green checks per SOUL.md.",
+        "REFUSED in covering mode (do not attempt):",
+        "- priority changes: no `hermes kanban edit --priority`, no reprioritising or reordering;",
+        "- plan changes: do not edit roadmap, plan, goal or strategy documents (or any docs/director-*.md);",
+        "- big strategy calls: no new epics, no archiving or deleting cards, no config/cron changes;",
+        "- do not log decisions as actor=director; log covering decisions with "
+        "`director_log_decision.py --actor default` (action task_created or other); "
+        "the logger refuses priority_changed and plan_changed while covering;",
+        "- never edit SOUL.md and never remove or weaken approvals.deny.",
+        "If a card needs a priority or plan decision, leave it for the Director: comment "
+        "`covering: deferred to Director - <reason>` and move on.",
+        "",
+        f"Covering mode active since {iso(covering_since)} (handover reason={reason or 'director_rate_limit'}); "
+        f"this is covering run #{cover_runs}.",
+        f"Covering trigger(s) at {iso(now)}:",
+    ]
+    for trig in triggers:
+        lines.append(f"- [{trig['trigger']}] {trig['why']}")
+        for item in (trig.get("evidence") or [])[:8]:
+            lines.append(f"    - {item}")
+    if deferred:
+        lines.append("")
+        lines.append("Deferred to the Director when it returns (refused in covering mode, do not act on these):")
+        for trig in deferred:
+            lines.append(f"- [{trig['trigger']}] {trig['why']}")
+    board_line = " ".join(f"{k}={v}" for k, v in sorted(board.items()))
+    lines.extend([
+        "",
+        f"Board snapshot ({iso(now)}): {board_line}",
+        f"Director wake-ups today: {used} of {cap} used. The script retries the Director every "
+        "10 minutes and returns control as soon as a call succeeds; do not change covering state.",
+        "",
+        "Finish this covering run with a short summary of what you did. Do not change priorities "
+        "or the plan; keep it small and safe.",
+    ])
+    return "\n".join(lines) + "\n"
+
+
+def split_cover_triggers(triggers: list[dict[str, Any]], config: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Split firing triggers into (allowed in covering mode, deferred to the Director)."""
+    refused = set(config.get("cover_refused_triggers") or [])
+    allowed = [t for t in triggers if t["trigger"] not in refused]
+    deferred = [t for t in triggers if t["trigger"] in refused]
+    return allowed, deferred
+
+
+def cover_retry_due(state: dict[str, Any], now: float, retry_seconds: int) -> bool:
+    """True when the Director recovery probe is due (60 s jitter tolerance for the 10-min cron)."""
+    last = state.get("last_director_retry_ts")
+    if last is None:
+        return True
+    return (now - float(last)) >= max(1, int(retry_seconds) - COVER_RETRY_JITTER_SECONDS)
+
+
+def mark_seen(state: dict[str, Any], triggers: list[dict[str, Any]], now: float, ttl: int) -> None:
+    seen = dict(state.get("seen") or {})
+    for trig in triggers:
+        if trig.get("dedupe"):
+            seen[trig["signature"]] = int(now)
+    state["seen"] = {sig: ts for sig, ts in seen.items() if ttl <= 0 or (now - float(ts)) < ttl}
+
+
+def record_handover(state: dict[str, Any], log_path: Path | str, now: float, *, to: str,
+                    reason: str, triggers: Optional[list[str]] = None,
+                    extra: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """Append one handover entry (state + log line with timestamp and reason)."""
+    entry: dict[str, Any] = {
+        "ts": int(now),
+        "at": iso(now),
+        "to": to,
+        "reason": reason,
+        "triggers": list(triggers or []),
+    }
+    if extra:
+        entry.update(extra)
+    handovers = list(state.get("handovers") or [])
+    handovers.append(entry)
+    state["handovers"] = handovers[-50:]
+    parts = [f"handover to={to} reason={reason}"]
+    if entry["triggers"]:
+        parts.append("triggers=" + ",".join(entry["triggers"]))
+    for key in ("covering_since", "covered_for_s", "cover_runs", "director_rc", "error"):
+        if entry.get(key) is not None:
+            value = entry[key]
+            parts.append(f"{key}={value!r}" if key == "error" else f"{key}={value}")
+    log_line(log_path, " ".join(parts), ts=now)
+    return entry
 
 
 # ---------------------------------------------------------------- locking
@@ -639,6 +834,37 @@ def write_private(path: Path, text: str) -> None:
 # ---------------------------------------------------------------- one tick
 
 
+def _invoke_cover(config: dict[str, Any], state: dict[str, Any], state_path: Path | str,
+                  log_path: Path | str, now: float, triggers: list[dict[str, Any]],
+                  deferred: list[dict[str, Any]], board: dict[str, int], used: int, cap: int,
+                  run_cmd: Optional[Callable[..., Any]] = None) -> Optional[dict[str, Any]]:
+    """Invoke the default agent in covering mode for the triggers allowed in light mode."""
+    if not triggers:
+        return None
+    cover_runs = int(state.get("cover_runs") or 0) + 1
+    prompt = build_cover_prompt(config, triggers, deferred, board, now, state.get("cover_since_ts"),
+                                state.get("cover_reason"), cover_runs, used, cap)
+    prompt_path = Path(state_path).parent / "director-cover-prompt.md"
+    write_private(prompt_path, prompt)
+    cov = invoke_cover(config, prompt_path, run_cmd=run_cmd)
+    state["cover_runs"] = cover_runs
+    state["last_cover_ts"] = int(now)
+    state["last_cover_rc"] = cov["rc"]
+    state["last_cover_result"] = cov["result"]
+    state["last_cover_duration_s"] = cov["duration_s"]
+    state["last_cover_error"] = cov["error"]
+    if cov["rc"] == 0:
+        mark_seen(state, triggers, now, int(config["seen_ttl_seconds"]))
+    save_state(state_path, state)
+    names = ",".join(t["trigger"] for t in triggers)
+    deferred_names = ",".join(t["trigger"] for t in deferred) or "none"
+    log_line(log_path, f"cover result={cov['result']} rc={cov['rc']} duration={cov['duration_s']}s "
+                       f"triggers={names} deferred={deferred_names} "
+                       f"covering_since={iso(state.get('cover_since_ts'))} "
+                       f"error={sanitize(cov['error'] or '', 200)!r}", ts=now)
+    return {"invocation": cov, "prompt": prompt}
+
+
 def run_once(now: float, *, config: dict[str, Any], state_path: Path | str, log_path: Path | str,
              db_path: Path | str, dry_run: bool = False, github: bool = True,
              run_cmd: Optional[Callable[..., Any]] = None,
@@ -650,16 +876,21 @@ def run_once(now: float, *, config: dict[str, Any], state_path: Path | str, log_
     finally:
         conn.close()
 
-    triggers = active_triggers(ev["triggers"], state, now, int(config["seen_ttl_seconds"]))
+    raw_triggers = ev["triggers"]
+    triggers = active_triggers(raw_triggers, state, now, int(config["seen_ttl_seconds"]))
     day = day_of(now)
     used = int(state.get("wakes_today") or 0) if state.get("day") == day else 0
     cap = int(config["daily_cap"])
+    covering = bool(state.get("cover_active"))
+    cover_since = state.get("cover_since_ts")
     fired = bool(triggers)
     suppressed = fired and used >= cap
+    retry_due = covering and cover_retry_due(state, now, int(config["cover_retry_seconds"]))
+    cover_triggers, deferred_triggers = split_cover_triggers(triggers, config)
     result: dict[str, Any] = {
         "mode": "dry-run" if dry_run else "live",
         "now": now,
-        "wake": fired and not suppressed,
+        "wake": retry_due if covering else (fired and not suppressed),
         "suppressed": suppressed,
         "triggers": triggers,
         "board": ev["board"],
@@ -672,25 +903,46 @@ def run_once(now: float, *, config: dict[str, Any], state_path: Path | str, log_
             "provisional": bool(config.get("daily_cap_provisional")),
             "day_reset": state.get("day") != day,
         },
+        "covering": {
+            "active": covering,
+            "since": iso(cover_since) if covering else None,
+            "reason": state.get("cover_reason") if covering else None,
+            "error_kind": state.get("cover_error_kind") if covering else None,
+            "retry_due": retry_due,
+            "runs": int(state.get("cover_runs") or 0),
+            "cover_triggers": [t["trigger"] for t in cover_triggers],
+            "deferred_triggers": [t["trigger"] for t in deferred_triggers],
+        },
         "state": str(state_path),
         "prompt": None,
         "invocation": None,
+        "cover_invocation": None,
+        "handover": None,
     }
 
     if dry_run:
-        if print_prompt:
+        if covering:
+            if cover_triggers:
+                result["prompt"] = build_cover_prompt(
+                    config, cover_triggers, deferred_triggers, ev["board"], now, cover_since,
+                    state.get("cover_reason"), int(state.get("cover_runs") or 0) + 1, used, cap)
+            elif print_prompt and retry_due:
+                result["prompt"] = build_prompt(config, raw_triggers, ev["board"], now, used + 1, cap,
+                                                covering_since=cover_since, recovery=True)
+        elif print_prompt:
             result["prompt"] = build_prompt(config, triggers, ev["board"], now, used, cap)
         return result
 
-    if not fired:
+    if not covering and not fired:
         log_line(log_path, f"check result=quiet active={ev['active']} triggers=none "
-                           f"wakes_today={used} cap={cap} day={day}")
+                           f"wakes_today={used} cap={cap} day={day}", ts=now)
         return result
 
-    names = ",".join(t["trigger"] for t in triggers)
-    if suppressed:
+    names = ",".join(t["trigger"] for t in triggers) or "none"
+
+    if not covering and suppressed:
         log_line(log_path, f"suppressed reason=daily_cap day={day} wakes_today={used} "
-                           f"cap={cap} triggers={names}")
+                           f"cap={cap} triggers={names}", ts=now)
         return result
 
     lock_file = lock_path or Path(str(state_path)).with_suffix(".lock")
@@ -698,10 +950,90 @@ def run_once(now: float, *, config: dict[str, Any], state_path: Path | str, log_
     if lock_fh is None:
         result["wake"] = False
         result["skipped"] = "lock_held"
-        log_line(log_path, f"skip reason=lock_held triggers={names} wakes_today={used} cap={cap}")
+        log_line(log_path, f"skip reason=lock_held triggers={names} wakes_today={used} cap={cap}", ts=now)
         return result
 
     try:
+        if covering:
+            # --- covering mode: retry the Director, then cover the allowed triggers ---
+            if retry_due:
+                if used >= cap:
+                    log_line(log_path, f"cover retry suppressed reason=daily_cap day={day} "
+                                       f"wakes_today={used} cap={cap} covering_since={iso(cover_since)}", ts=now)
+                else:
+                    new_used = used + 1
+                    state["version"] = STATE_VERSION
+                    state["day"] = day
+                    state["wakes_today"] = new_used
+                    state["last_attempt_ts"] = int(now)
+                    state["last_director_retry_ts"] = int(now)
+                    # Persist the probe spend BEFORE the call (crash safety).
+                    save_state(state_path, state)
+                    prompt = build_prompt(config, raw_triggers, ev["board"], now, new_used, cap,
+                                          covering_since=cover_since, recovery=True)
+                    result["prompt"] = prompt
+                    prompt_path = Path(state_path).parent / "director-wake-prompt.md"
+                    write_private(prompt_path, prompt)
+                    inv = invoke_director(config, prompt_path, run_cmd=run_cmd)
+                    result["invocation"] = inv
+                    state["last_director_retry_rc"] = inv["rc"]
+                    state["last_director_retry_result"] = inv["result"]
+                    state["last_wake_ts"] = int(now)
+                    state["last_wake_rc"] = inv["rc"]
+                    state["last_wake_result"] = inv["result"]
+                    state["last_duration_s"] = inv["duration_s"]
+                    state["last_error_kind"] = inv["error_kind"]
+                    state["last_error"] = inv["error"]
+                    if inv["rc"] == 0:
+                        covered_for = int(now - float(cover_since)) if cover_since is not None else None
+                        result["handover"] = record_handover(
+                            state, log_path, now, to="director", reason="director_recovered",
+                            triggers=[t["trigger"] for t in raw_triggers],
+                            extra={"covering_since": iso(cover_since), "covered_for_s": covered_for,
+                                   "cover_runs": int(state.get("cover_runs") or 0), "director_rc": 0})
+                        state["cover_active"] = False
+                        state["cover_since_ts"] = None
+                        state["cover_reason"] = None
+                        state["cover_error_kind"] = None
+                        mark_seen(state, raw_triggers, now, int(config["seen_ttl_seconds"]))
+                        state["last_review_ts"] = int(now)
+                        state["last_ok_ts"] = int(now)
+                        save_state(state_path, state)
+                        result["wake"] = True
+                        result["recovered"] = True
+                        log_line(log_path, f"wake result=ok rc=0 duration={inv['duration_s']}s "
+                                           f"triggers={names} wakes_today={new_used} cap={cap} day={day} "
+                                           f"recovery=yes", ts=now)
+                        return result
+                    # A rate-limit retry spent nothing: roll the probe count back so an outage
+                    # does not exhaust the daily cap before the Director recovers.
+                    if inv["error_kind"] == "rate_limit":
+                        new_used = used
+                        state["wakes_today"] = used
+                    save_state(state_path, state)
+                    result["wake"] = False
+                    log_line(log_path, f"cover retry result={inv['result']} rc={inv['rc']} "
+                                       f"kind={inv['error_kind'] or 'error'} duration={inv['duration_s']}s "
+                                       f"covering_since={iso(cover_since)} wakes_today={new_used} cap={cap} "
+                                       f"day={day} error={sanitize(inv['error'] or '', 200)!r}", ts=now)
+            if cover_triggers:
+                covered = _invoke_cover(config, state, state_path, log_path, now, cover_triggers,
+                                        deferred_triggers, ev["board"],
+                                        int(state.get("wakes_today") or 0) if state.get("day") == day else used,
+                                        cap, run_cmd=run_cmd)
+                if covered:
+                    result["prompt"] = covered["prompt"]
+                    result["cover_invocation"] = covered["invocation"]
+            elif deferred_triggers:
+                log_line(log_path, f"cover refused reason=covering_mode_limits triggers="
+                                   f"{','.join(t['trigger'] for t in deferred_triggers)} "
+                                   f"covering_since={iso(cover_since)}", ts=now)
+            elif not retry_due:
+                log_line(log_path, f"check result=covering active={ev['active']} triggers=none "
+                                   f"covering_since={iso(cover_since)} retry_due=no", ts=now)
+            return result
+
+        # --- normal Director wake ---
         new_used = used + 1
         state["version"] = STATE_VERSION
         state["day"] = day
@@ -724,26 +1056,42 @@ def run_once(now: float, *, config: dict[str, Any], state_path: Path | str, log_
         state["last_error_kind"] = inv["error_kind"]
         state["last_error"] = inv["error"]
         if inv["rc"] == 0:
-            seen = dict(state.get("seen") or {})
-            for trig in triggers:
-                if trig.get("dedupe"):
-                    seen[trig["signature"]] = int(now)
-            ttl = int(config["seen_ttl_seconds"])
-            state["seen"] = {
-                sig: ts for sig, ts in seen.items() if ttl <= 0 or (now - float(ts)) < ttl
-            }
+            mark_seen(state, triggers, now, int(config["seen_ttl_seconds"]))
             state["last_review_ts"] = int(now)
             state["last_ok_ts"] = int(now)
-        save_state(state_path, state)
-
-        if inv["rc"] == 0:
+            save_state(state_path, state)
             log_line(log_path, f"wake result=ok rc=0 duration={inv['duration_s']}s "
-                               f"triggers={names} wakes_today={new_used} cap={cap} day={day}")
-        else:
-            log_line(log_path, f"wake result={inv['result']} rc={inv['rc']} "
-                               f"kind={inv['error_kind'] or 'error'} duration={inv['duration_s']}s "
-                               f"triggers={names} wakes_today={new_used} cap={cap} day={day} "
-                               f"error={sanitize(inv['error'] or '', 200)!r}")
+                               f"triggers={names} wakes_today={new_used} cap={cap} day={day}", ts=now)
+            return result
+        save_state(state_path, state)
+        log_line(log_path, f"wake result={inv['result']} rc={inv['rc']} "
+                           f"kind={inv['error_kind'] or 'error'} duration={inv['duration_s']}s "
+                           f"triggers={names} wakes_today={new_used} cap={cap} day={day} "
+                           f"error={sanitize(inv['error'] or '', 200)!r}", ts=now)
+
+        if inv["error_kind"] in set(config.get("cover_error_kinds") or []):
+            # Director unavailable (usage/rate limit): hand the role to the default agent.
+            reason = f"director_{inv['error_kind']}"
+            state["cover_active"] = True
+            state["cover_since_ts"] = int(now)
+            state["cover_reason"] = reason
+            state["cover_error_kind"] = inv["error_kind"]
+            state["cover_runs"] = 0
+            state["last_director_retry_ts"] = int(now)
+            result["handover"] = record_handover(
+                state, log_path, now, to="default", reason=reason,
+                triggers=[t["trigger"] for t in triggers],
+                extra={"director_rc": inv["rc"], "error": sanitize(inv["error"] or "", 160)})
+            save_state(state_path, state)
+            if cover_triggers:
+                covered = _invoke_cover(config, state, state_path, log_path, now, cover_triggers,
+                                        deferred_triggers, ev["board"], new_used, cap, run_cmd=run_cmd)
+                if covered:
+                    result["cover_invocation"] = covered["invocation"]
+            elif deferred_triggers:
+                log_line(log_path, f"cover refused reason=covering_mode_limits triggers="
+                                   f"{','.join(t['trigger'] for t in deferred_triggers)} "
+                                   f"covering_since={iso(state.get('cover_since_ts'))}", ts=now)
         return result
     finally:
         release_lock(lock_fh)
@@ -754,11 +1102,26 @@ def run_once(now: float, *, config: dict[str, Any], state_path: Path | str, log_
 
 def format_dry_run(result: dict[str, Any], config: dict[str, Any]) -> str:
     cap = result["cap"]
+    cov = result.get("covering") or {}
     lines = [f"director_wake dry-run @ {iso(result['now'])}"]
     if result["suppressed"]:
         lines.append(f"would wake: no (suppressed by daily cap {cap['used']}/{cap['cap']})")
+    elif cov.get("active"):
+        probe = "yes (Director retry probe)" if result["wake"] else "no"
+        lines.append(f"would wake: {probe} (covering mode)")
     else:
         lines.append(f"would wake: {'yes' if result['wake'] else 'no'}")
+    if cov.get("active"):
+        lines.append(
+            f"covering mode: active since {cov.get('since')} (reason={cov.get('reason')}; "
+            f"runs={cov.get('runs')}; Director retry due={'yes' if cov.get('retry_due') else 'no'})"
+        )
+        if cov.get("cover_triggers"):
+            lines.append("cover: would invoke default agent for " + ",".join(cov["cover_triggers"]))
+        if cov.get("deferred_triggers"):
+            lines.append("cover deferred to Director: " + ",".join(cov["deferred_triggers"]))
+    else:
+        lines.append("covering mode: off")
     triggers = result["triggers"]
     if not triggers:
         lines.append("trigger: none")
@@ -785,14 +1148,40 @@ def format_dry_run(result: dict[str, Any], config: dict[str, Any]) -> str:
 def format_live(result: dict[str, Any]) -> Optional[str]:
     if result.get("skipped") == "lock_held":
         return "director_wake: skipped (another wake is in flight)"
-    if result["suppressed"]:
+    if result["suppressed"] and not result.get("covering", {}).get("active"):
         names = ",".join(t["trigger"] for t in result["triggers"])
         cap = result["cap"]
         return (f"director_wake: suppressed by daily cap ({cap['used']}/{cap['cap']} used on "
                 f"{cap['day']}; triggers={names})")
+    handover = result.get("handover")
+    cov_inv = result.get("cover_invocation")
+    inv = result.get("invocation") or {}
+    if result.get("recovered"):
+        names = ",".join(t["trigger"] for t in result["triggers"]) or "none"
+        return (f"director_wake: covering mode ended - Director recovered (rc={inv.get('rc')}, "
+                f"{inv.get('duration_s')}s; triggers={names}); handover back to Director logged")
+    cov = result.get("covering") or {}
+    if cov.get("active") or (handover and handover.get("to") == "default"):
+        parts: list[str] = []
+        if handover and handover.get("to") == "default":
+            parts.append(f"director_wake: covering mode - handover to default ({handover.get('reason')})")
+        elif inv:
+            parts.append(f"director_wake: covering mode - Director retry failed "
+                         f"(rc={inv.get('rc')}, kind={inv.get('error_kind') or 'error'})")
+        else:
+            parts.append("director_wake: covering mode")
+        if cov_inv:
+            parts.append(f"default agent covered (triggers={','.join(cov.get('cover_triggers') or [])}; "
+                         f"rc={cov_inv.get('rc')}, result={cov_inv.get('result')}, "
+                         f"{cov_inv.get('duration_s')}s)")
+        elif cov.get("deferred_triggers"):
+            parts.append("cover refused for " + ",".join(cov["deferred_triggers"])
+                         + " (covering mode limits; deferred to the Director)")
+        elif not inv and not handover:
+            return None
+        return "; ".join(parts)
     if not result["wake"]:
         return None
-    inv = result.get("invocation") or {}
     names = ",".join(t["trigger"] for t in result["triggers"])
     cap = result["cap"]
     return (f"director_wake: woke Director (triggers={names}; wake {cap['used'] + 1}/{cap['cap']} "
@@ -857,6 +1246,7 @@ def self_test() -> int:
             "github_enabled": False,
             "gh_timeout_seconds": 5,
             "hermes_bin": "/bin/true",
+            **COVER_DEFAULTS,
         }
         state_path = tmp_path / "state.json"
         log_path = tmp_path / "director_wake.log"
@@ -981,6 +1371,85 @@ def self_test() -> int:
                r["invocation"]["rc"] == 42 and st["last_wake_result"] == "failed"
                and st["last_error_kind"] == "rate_limit", str(st))
         expect("failed wake not marked seen", "decision_needed:t_block2:needs_input:0" not in st["seen"], str(st["seen"]))
+
+        # 10. covering mode: handover to default, rate-limit retry rolled back, cover run succeeds
+        def profile_runner(director_rc: int = 0, director_out: str = "done\n",
+                           cover_rc: int = 0, cover_out: str = "covered\n"):
+            def runner(cmd: list[str], timeout: int):
+                profile = cmd[cmd.index("-p") + 1] if "-p" in cmd else ""
+                rc, out = (director_rc, director_out) if profile == "director" else (cover_rc, cover_out)
+                if rc == 0:
+                    return subprocess.CompletedProcess(cmd, 0, out, "")
+                return subprocess.CompletedProcess(cmd, rc, "", out)
+            return runner
+
+        expect("rate-limit failure engaged covering mode with handover to default",
+               st["cover_active"] is True and st["handovers"]
+               and st["handovers"][0]["to"] == "default"
+               and st["handovers"][0]["reason"] == "director_rate_limit", str(st.get("handovers")))
+        expect("handover to default logged with timestamp and reason",
+               "handover to=default reason=director_rate_limit" in log_path.read_text(encoding="utf-8"), "")
+
+        r = run_once(now + 1080, config=config, state_path=state_path, log_path=log_path, db_path=db,
+                     github=False, run_cmd=profile_runner(director_rc=42, director_out="HTTP 429 rate limit exceeded\n"))
+        st = load_state(state_path)
+        expect("covering retry failed and default agent covered the trigger",
+               r["invocation"] and r["invocation"]["rc"] == 42 and r["cover_invocation"]
+               and r["cover_invocation"]["rc"] == 0
+               and "default" in r["cover_invocation"]["cmd"] and "chat" in r["cover_invocation"]["cmd"],
+               str(r.get("cover_invocation")))
+        expect("cover prompt names covering doc and refuses priority/plan changes",
+               config["cover_doc"] in (r["prompt"] or "") and "REFUSED in covering mode" in (r["prompt"] or "")
+               and "priority changes" in (r["prompt"] or "") and "plan changes" in (r["prompt"] or ""),
+               str(r.get("prompt"))[:200])
+        expect("covering run counted and cover trigger deduped",
+               st["cover_runs"] == 2 and "decision_needed:t_block2:needs_input:0" in st["seen"], str(st))
+        expect("rate-limit retry did not consume the daily cap", st["wakes_today"] == 1, str(st["wakes_today"]))
+
+        # 11. retry not due yet and no fresh trigger -> quiet covering tick
+        r = run_once(now + 1140, config=config, state_path=state_path, log_path=log_path, db_path=db,
+                     github=False, run_cmd=profile_runner())
+        expect("covering tick inside the retry window calls neither Director nor cover",
+               r["invocation"] is None and r["cover_invocation"] is None, str(r))
+        expect("covering quiet tick logged",
+               "check result=covering" in log_path.read_text(encoding="utf-8"), "")
+
+        # 12. Director recovers -> handover back and normal operation restored
+        r = run_once(now + 1740, config=config, state_path=state_path, log_path=log_path, db_path=db,
+                     github=False, run_cmd=profile_runner())
+        st = load_state(state_path)
+        expect("Director recovery logs handover back",
+               r.get("recovered") is True and st["handovers"][-1]["to"] == "director"
+               and st["handovers"][-1]["reason"] == "director_recovered", str(st.get("handovers")))
+        expect("handover back logged with timestamp and reason",
+               "handover to=director reason=director_recovered" in log_path.read_text(encoding="utf-8"), "")
+        expect("normal operation restored after recovery",
+               st["cover_active"] is False and st["last_ok_ts"] == int(now + 1740)
+               and st["wakes_today"] == 2, str(st))
+
+        # 13. strategy-only trigger (review_batch) is refused in covering mode
+        con.execute("delete from tasks")
+        con.execute("insert into tasks (id,title,status,assignee,created_at,completed_at) "
+                    "values ('t_done1','done one','done','default',?,?)", (int(now), int(now + 1800)))
+        con.execute("insert into tasks (id,title,status,assignee,created_at,completed_at) "
+                    "values ('t_done2','done two','done','default',?,?)", (int(now), int(now + 1801)))
+        con.execute("insert into tasks (id,title,status,assignee,created_at) "
+                    "values ('t_ready','healthy ready','ready','default',?)", (int(now),))
+        con.commit()
+        st = load_state(state_path)
+        st["cover_active"] = True
+        st["cover_since_ts"] = int(now + 1800)
+        st["cover_reason"] = "director_rate_limit"
+        st["last_director_retry_ts"] = int(now + 1800)
+        st["last_review_ts"] = int(now)
+        st["seen"] = {}
+        save_state(state_path, st)
+        r = run_once(now + 1810, config=config, state_path=state_path, log_path=log_path, db_path=db,
+                     github=False, run_cmd=profile_runner(director_rc=42, director_out="HTTP 429\n"))
+        expect("review_batch trigger is refused in covering mode",
+               r["cover_invocation"] is None and r["covering"]["deferred_triggers"] == ["review_batch"]
+               and "cover refused reason=covering_mode_limits triggers=review_batch"
+               in log_path.read_text(encoding="utf-8"), str(r["covering"]))
         con.close()
 
     print(f"self-test: {checks - len(failures)}/{checks} passed")
