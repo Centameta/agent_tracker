@@ -5,13 +5,14 @@ The local file is the source of truth (`$DECISIONS_PATH` or `--path` override);
 Drive `Hermes/reference/` is a backup pushed by `lessons_push.py`.
 The log is JSON Lines: one decision object per line. A single broken line breaks
 every reader, so this helper checks every line for valid JSON, the required
-fields from `decisions-and-health-README.md`, allowed `status` / `source`
-values, a `YYYY-MM-DD` date, no blank lines, and no key-shaped secrets. Exits 0
-when the whole file is valid, 1 when any line is bad, and 2 when the file is
-missing or unreadable.
+fields from `decisions-and-health-README.md`, allowed `status` / `source` /
+`action` values, a `YYYY-MM-DD` date, the optional Director fields (`timestamp`
+ISO 8601 UTC matching `date`, `actor`, `action`), no blank lines, and no
+key-shaped secrets. Exits 0 when the whole file is valid, 1 when any line is
+bad, and 2 when the file is missing or unreadable.
 
-The validation functions are importable so `decisions_append.py` applies the
-same rules before writing a line.
+The validation functions are importable so `decisions_append.py` and
+`director_log_decision.py` apply the same rules before writing a line.
 """
 from __future__ import annotations
 
@@ -38,12 +39,16 @@ REQUIRED_FIELDS = (
     "status",
     "source",
 )
-OPTIONAL_FIELDS = ("supersedes",)
+OPTIONAL_FIELDS = ("timestamp", "actor", "action", "supersedes")
 
 ALLOWED_STATUSES = ("active", "superseded", "reversed")
 ALLOWED_SOURCES = ("agent", "human", "claude-with-user")
+# Director decisions carry an `action`; the three named kinds from the owner
+# brief plus `other` for any Director decision outside them.
+ALLOWED_ACTIONS = ("task_created", "priority_changed", "plan_changed", "other")
 
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_TIMESTAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$")
 _SECRET_RES = (
     re.compile(
         r"\b(sk-[A-Za-z0-9_-]{8,}|oc_[A-Za-z0-9_-]{8,}|cb_[A-Za-z0-9_-]{8,}"
@@ -97,6 +102,17 @@ def validate_record(record: Any) -> list[str]:
     if supersedes is not None and (not isinstance(supersedes, str) or not supersedes.strip()):
         errors.append("field 'supersedes' must be a non-empty string when present")
 
+    for name in ("timestamp", "actor", "action"):
+        if name not in record:
+            continue
+        value = record[name]
+        if not isinstance(value, str) or not value.strip():
+            errors.append(f"field {name!r} must be a non-empty string when present")
+        else:
+            secret = find_secret(value)
+            if secret:
+                errors.append(f"field {name!r} looks like it contains a secret: {secret}")
+
     date_value = record.get("date")
     if isinstance(date_value, str) and date_value.strip():
         if not _DATE_RE.match(date_value):
@@ -107,9 +123,26 @@ def validate_record(record: Any) -> list[str]:
             except ValueError:
                 errors.append(f"field 'date' is not a real date: {date_value}")
 
+    timestamp = record.get("timestamp")
+    if isinstance(timestamp, str) and timestamp.strip():
+        if not _TIMESTAMP_RE.match(timestamp):
+            errors.append("field 'timestamp' must be ISO 8601 with a time and UTC offset, e.g. 2026-12-26T11:45:03Z")
+        else:
+            try:
+                moment = dt.datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+            except ValueError:
+                errors.append(f"field 'timestamp' is not a real time: {timestamp}")
+            else:
+                if _DATE_RE.match(date_value or "") and moment.astimezone(dt.timezone.utc).date().isoformat() != date_value:
+                    errors.append(
+                        f"field 'timestamp' date {moment.astimezone(dt.timezone.utc).date().isoformat()} "
+                        f"does not match field 'date' {date_value}"
+                    )
+
     for name, allowed in (
         ("status", ALLOWED_STATUSES),
         ("source", ALLOWED_SOURCES),
+        ("action", ALLOWED_ACTIONS),
     ):
         value = record.get(name)
         if isinstance(value, str) and value.strip() and value not in allowed:
@@ -148,10 +181,10 @@ def validate_file(path: str | Path) -> tuple[int, list[dict[str, Any]]]:
 
 
 def summarize(records: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
-    """Count records by `status` and `source` (valid records only)."""
-    counts: dict[str, dict[str, int]] = {"status": {}, "source": {}}
+    """Count records by `status`, `source`, and (when present) `action`."""
+    counts: dict[str, dict[str, int]] = {"status": {}, "source": {}, "action": {}}
     for record in records:
-        for key in ("status", "source"):
+        for key in ("status", "source", "action"):
             value = record.get(key)
             if isinstance(value, str):
                 counts[key][value] = counts[key].get(value, 0) + 1

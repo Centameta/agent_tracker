@@ -228,6 +228,41 @@
         "BACKLOG_REPLENISH_REPORT_FOLDERS"
       ],
       "used_by": []
+    },
+    {
+      "name": "director_log_decision",
+      "kind": "script",
+      "path": "helpers/scripts/director_log_decision.py",
+      "runtime": "python3",
+      "purpose": "One-step Director decision logging: fills timestamp (now, UTC), date, actor (director), action (task_created/priority_changed/plan_changed/other), status and source, then appends through decisions_append.append_decision after decisions_validate accepts the record and the existing log. Exits 2 and writes nothing on any invalid input; append-only.",
+      "invocation": "python3 helpers/scripts/director_log_decision.py --action <task_created|priority_changed|plan_changed|other> --task-id <id> --decision '<what>' --why '<why>' --alternatives '<not chosen>'",
+      "read_only_remote": true,
+      "writes": [
+        "$DECISIONS_PATH (default /opt/data/hermes_one/reference/decisions.jsonl)"
+      ],
+      "env_vars": [
+        "DECISIONS_PATH"
+      ],
+      "used_by": []
+    },
+    {
+      "name": "director_daily_summary",
+      "kind": "script",
+      "path": "helpers/scripts/director_daily_summary.py",
+      "runtime": "python3",
+      "purpose": "Daily owner digest of the Director's decisions: reads decisions.jsonl for one UTC day (default yesterday), keeps records whose actor is director (or older lines whose decision starts with 'Director:'), prints a short plain-language Markdown digest and writes hermes_one/reports/director/daily_decisions_<day>.md. Exit 0 rendered, 1 invalid log line (nothing written), 2 unreadable log or bad --day.",
+      "invocation": "python3 helpers/scripts/director_daily_summary.py [--day YYYY-MM-DD] [--no-write] [--json]",
+      "read_only_remote": true,
+      "writes": [
+        "/opt/data/hermes_one/reports/director/daily_decisions_<YYYY-MM-DD>.md ($DIRECTOR_SUMMARY_DIR)"
+      ],
+      "env_vars": [
+        "DECISIONS_PATH",
+        "DIRECTOR_SUMMARY_DIR"
+      ],
+      "used_by": [
+        "cron:4d991337313c"
+      ]
     }
   ]
 }

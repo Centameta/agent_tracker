@@ -171,3 +171,30 @@ def test_default_path_is_local_and_env_override_is_used(tmp_path, monkeypatch, c
     assert "from-env.jsonl" in capsys.readouterr().out
     monkeypatch.delenv("DECISIONS_PATH")
     assert str(validator.resolve_path()) == "/opt/data/hermes_one/reference/decisions.jsonl"
+
+
+def test_director_flags_are_appended_in_canonical_order(tmp_path):
+    path = tmp_path / "decisions.jsonl"
+    assert _run(tmp_path, "--date", "2026-12-22", "--timestamp", "2026-12-22T09:15:00Z", "--actor", "director", "--action", "task_created") == 0
+    record = json.loads(_lines(path)[0])
+    assert record["timestamp"] == "2026-12-22T09:15:00Z"
+    assert record["actor"] == "director"
+    assert record["action"] == "task_created"
+    assert list(record) == [
+        "date", "task_id", "decision", "why", "alternatives", "status", "source",
+        "timestamp", "actor", "action",
+    ]
+
+
+def test_refuses_bad_action_and_writes_nothing(tmp_path, capsys):
+    path = tmp_path / "decisions.jsonl"
+    assert append.main([*ARGS, "--action", "renamed", "--path", str(path)]) == 2
+    assert "field 'action' must be one of" in capsys.readouterr().err
+    assert not path.exists()
+
+
+def test_refuses_timestamp_that_disagrees_with_date(tmp_path, capsys):
+    path = tmp_path / "decisions.jsonl"
+    assert _run(tmp_path, "--date", "2026-12-22", "--timestamp", "2026-12-21T09:15:00Z") == 2
+    assert "does not match field 'date'" in capsys.readouterr().err
+    assert not path.exists()

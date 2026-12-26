@@ -133,7 +133,9 @@ bash docker/agent-dev/verify-tools.sh                      # All 29 tools verifi
 | `drive_inbox.py` | `python3` | Legacy no-agent inbox ingestion; no cron job references it now. |
 | `lessons_push.py` | `/opt/hermes/.venv/bin/python` | Cron `f46459e995a7` (23:50 UTC): validates all three local JSONL logs, pushes changed md5s to Drive `Hermes/reference/`, keeps the newest 20 timestamped backups; local is the source of truth (never pulls Drive over local). `--dry-run` validates/compares only. |
 | `lessons_validate.py` / `lessons_append.py` | `python3` | Whole-file validator (exit 0/1/2) and validated append helper for `/opt/data/hermes_one/reference/lessons.jsonl`; `lessons-validate` pre-commit hook. |
-| `decisions_validate.py` / `decisions_append.py` | `python3` | Whole-file validator and validated append helper for `/opt/data/hermes_one/reference/decisions.jsonl`; `decisions-validate` pre-commit hook. |
+| `decisions_validate.py` / `decisions_append.py` | `python3` | Whole-file validator and validated append helper for `/opt/data/hermes_one/reference/decisions.jsonl`; `decisions-validate` pre-commit hook. Optional Director fields `timestamp` / `actor` / `action` (ISO 8601 UTC time, who decided, `task_created`/`priority_changed`/`plan_changed`/`other`); existing lines stay valid. |
+| `director_log_decision.py` | `python3` | One-step Director decision logging: fills `timestamp` (now, UTC), `date`, `actor` (`director`), `action`, `status`, `source` and appends through `decisions_append.append_decision` (validates first; exits 2 and writes nothing on any invalid input). |
+| `director_daily_summary.py` | `python3` | Cron `4d991337313c` (daily 08:30 UTC, no agent): renders the previous UTC day's Director decisions (`actor` `director`, or legacy `Director:` prefix) as a short plain-language owner digest; writes `hermes_one/reports/director/daily_decisions_<day>.md`; exit 1 invalid log line, 2 unreadable/bad `--day`. |
 | `health_validate.py` / `health_append.py` | `python3` | Whole-file validator and validated append helper for `/opt/data/hermes_one/reference/health.jsonl`; `health-validate` pre-commit hook. |
 | `health_weekly.py` | `python3` | Computes one ISO-week health line from `/opt/data/hermes_one/drive/kanban-reports` and appends it to `health.jsonl`; `--dry-run`, `--force`, `--json`. |
 | `hermes_health_scan.py` | `python3` | On-demand container inventory (toolsets, skills, plugins, MCP, scripts, cron, connector ledger, packages); `--json`; exit 1 when a check cannot complete. |
@@ -413,12 +415,13 @@ never belong in `jobs.json` or in helper defaults.
   `Hermes/reference/`; run it inside the container, or pass
   `--path`/`--decisions-path`/`--health-path` overrides on another host.
 
-### 3.4 Cron jobs (live `/opt/data/cron/jobs.json` — 11 jobs, 11 enabled, 0 paused; `updated_at` 2026-12-24T00:20:58Z)
+### 3.4 Cron jobs (live `/opt/data/cron/jobs.json` — 13 jobs, 13 enabled, 0 paused; `updated_at` 2026-12-26T11:42:33Z)
 
 | Job ID | Name | UTC schedule | Mode | Script / skills | Deliver | Purpose |
 | --- | --- | --- | --- | --- | --- | --- |
 | `327779e2fa11` | Daily pre-flight check | `0 1 * * *` | No-agent script | `publish_preflight.py` | `local` | Provider/gateway/repo fact sheet → Drive `kanban-reports/<date>/preflight-check.md` + `reports/preflight/`. |
 | `173533a81db1` | Drive pull (Hermes mirror) | `15 6 * * *` | No-agent script | `pull_drive.py` | `local` | Daily 06:15: mirror Drive `Hermes/` to `/opt/data/hermes_one/drive` (`changes.list` + daily folder refresh). |
+| `4d991337313c` | Director daily decision summary | `30 8 * * *` | No-agent script | `director_daily_summary.py` | `push,bot-chat:default` | Daily 08:30: plain-language digest of the previous UTC day's Director decisions from `decisions.jsonl` → `hermes_one/reports/director/daily_decisions_<day>.md` + owner chat. |
 | `8d548e868aab` | Kanban inbox ingestion | `20 * * * *` | Agent + pre-run gate | `inbox_precheck.py` + skill `drive-kanban-inbox` | `inbox` | Hourly at :20: ingest Drive `kanban-inbox/pending/*.md` into Kanban cards (assigned `default`); empty ticks are silent. |
 | `35318e83e806` | Kanban board triage | `5 */2 * * *` | Agent + pre-run gate | `triage_precheck.py` + skills `kanban-board-triage`, `github` | `inbox` | Triage blocked cards, review/merge locally verified PRs, 4-slot status board. |
 | `bf06eea8ca08` | News for daystart | `0 8 * * 1-5` | Agent | prompt only | `push,bot-chat:default` | Weekday AI/tech/market news digest, deduped. |
@@ -426,8 +429,9 @@ never belong in `jobs.json` or in helper defaults.
 | `e314bc598be1` | system-report-weekly | `0 10 * * 1` | Agent + pre-run | `system_report_weekly_diff.py` | `push,bot-chat:default` | Weekly diff + 1-page system report. |
 | `3d13d38bb144` | Monthly system needs check | `0 11 1 * *` | Agent | skill `hermes-kanban-task-management`, toolsets `terminal,file` | `inbox` | Mints idempotency-keyed monthly needs-check Kanban card. |
 | `f91ea5e7d9fa` | Monthly agent stack inventory | `30 11 1 * *` | Agent | prompt only | `inbox` | Monthly inventory of routines/tools/skills, changed-only report. |
+| `809a95ac3936` | Daily agent records maintenance | `40 22 * * *` | No-agent script | `records_maintenance.py` | `local` | Daily 22:40: checks memory, `decisions.jsonl`, `lessons.jsonl`, `health.jsonl`, reference docs; marks clear supersessions/duplicates in place, reports ambiguous findings. |
 | `f46459e995a7` | Lessons/decisions log Drive backup (end of day) | `50 23 * * *` | No-agent script | `lessons_push.py` | `local` | Validates lessons/decisions/health JSONL, pushes changed md5s to Drive `Hermes/reference/`, keeps newest 20 backups; local is source of truth. |
-| `151b2cce08f6` | Morning briefing | `45 8 * * *` | Agent | prompt only | `push,bot-chat:default` | Calendar/weather/mail briefing (enabled/scheduled; last run 2026-12-23 08:47 UTC ok; connectors not connected). |
+| `151b2cce08f6` | Morning briefing | `45 8 * * *` | Agent | prompt only | `push,bot-chat:default` | Calendar/weather/mail briefing (enabled/scheduled; last run 2026-12-26 08:47 UTC ok; connectors not connected). |
 
 Scheduling rules and pitfalls:
 
