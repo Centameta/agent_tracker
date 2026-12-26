@@ -6,10 +6,15 @@ The local file is the source of truth:
 `$DECISIONS_PATH`); Drive `Hermes/reference/` is a backup pushed by
 `lessons_push.py`. Named arguments build the record,
 `decisions_validate.validate_record` checks it (required fields, allowed
-`status` / `source`, `YYYY-MM-DD` date, no key-shaped secrets), and the line is
+`status` / `source` / `action`, `YYYY-MM-DD` date, the optional Director fields
+`timestamp` / `actor` / `action`, no key-shaped secrets), and the line is
 appended only when both the new record and the existing file are valid. On any
 failure the script exits 2 and writes nothing. Existing lines are never
 rewritten or reordered.
+
+The Director logs its decisions through `director_log_decision.py`, which calls
+`build_record`/`append_decision` here with `actor`, `action`, and a UTC
+`timestamp` filled in.
 """
 from __future__ import annotations
 
@@ -38,9 +43,17 @@ def build_record(
     date: str | None = None,
     status: str = "active",
     source: str = "agent",
+    timestamp: str | None = None,
+    actor: str | None = None,
+    action: str | None = None,
     supersedes: str | None = None,
 ) -> dict[str, Any]:
-    """Build a decision record in the canonical field order."""
+    """Build a decision record in the canonical field order.
+
+    The optional Director fields (`timestamp`, `actor`, `action`) are only
+    included when given, so records without them keep the original 7-field
+    shape byte-for-byte.
+    """
     record: dict[str, Any] = {
         "date": date or dt.datetime.now(dt.timezone.utc).date().isoformat(),
         "task_id": task_id,
@@ -50,6 +63,9 @@ def build_record(
         "status": status,
         "source": source,
     }
+    for name, value in (("timestamp", timestamp), ("actor", actor), ("action", action)):
+        if value is not None:
+            record[name] = value
     if supersedes:
         record["supersedes"] = supersedes
     return record
@@ -99,6 +115,9 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--date", help="YYYY-MM-DD (default: today, UTC)")
     parser.add_argument("--status", default="active", help="one of: " + ", ".join(dv.ALLOWED_STATUSES))
     parser.add_argument("--source", default="agent", help="one of: " + ", ".join(dv.ALLOWED_SOURCES))
+    parser.add_argument("--timestamp", help="optional ISO 8601 UTC time, e.g. 2026-12-26T11:45:03Z (Director entries)")
+    parser.add_argument("--actor", help="optional who decided, e.g. director, default, owner (Director entries)")
+    parser.add_argument("--action", help="optional one of: " + ", ".join(dv.ALLOWED_ACTIONS))
     parser.add_argument("--supersedes", help="optional '<date> <task_id>' of the older line this replaces")
     parser.add_argument("--path", help=f"decisions.jsonl path (default: ${dv.ENV_PATH} or {dv.DEFAULT_DECISIONS_PATH})")
     parser.add_argument("--dry-run", action="store_true", help="print the line without writing")
@@ -118,6 +137,9 @@ def main(argv: list[str] | None = None) -> int:
         date=args.date,
         status=args.status,
         source=args.source,
+        timestamp=args.timestamp,
+        actor=args.actor,
+        action=args.action,
         supersedes=args.supersedes,
     )
 

@@ -116,3 +116,53 @@ def test_default_path_and_env_override(tmp_path, monkeypatch):
     assert str(validator.resolve_path()) == "/opt/data/hermes_one/reference/decisions.jsonl"
     monkeypatch.setenv("DECISIONS_PATH", str(tmp_path / "dec.jsonl"))
     assert validator.resolve_path() == tmp_path / "dec.jsonl"
+
+
+def test_director_fields_are_accepted(tmp_path, capsys):
+    path = _write(tmp_path, [_line(timestamp="2026-12-22T09:15:00Z", actor="director", action="task_created")])
+    assert validator.main(["--path", str(path)]) == 0
+    assert "OK (1 lines valid)" in capsys.readouterr().out
+
+
+def test_timestamp_with_offset_is_accepted_when_the_utc_day_matches(tmp_path):
+    path = _write(tmp_path, [_line(timestamp="2026-12-22T04:15:00-05:00", actor="director", action="plan_changed")])
+    assert validator.main(["--path", str(path)]) == 0
+
+
+def test_bad_action_exits_non_zero(tmp_path, capsys):
+    path = _write(tmp_path, [_line(action="task_deleted")])
+    assert validator.main(["--path", str(path)]) == 1
+    assert "field 'action' must be one of: task_created, priority_changed, plan_changed, other" in capsys.readouterr().err
+
+
+def test_bad_timestamp_shape_and_date_mismatch_exit_non_zero(tmp_path, capsys):
+    path = _write(
+        tmp_path,
+        [
+            _line(timestamp="2026-12-22 09:15"),
+            _line(timestamp="2026-12-22"),
+            _line(timestamp="2026-12-21T09:15:00Z"),
+            _line(timestamp="2026-12-22T23:30:00-05:00"),
+            _line(timestamp="2026-12-22T25:00:00Z"),
+        ],
+    )
+    assert validator.main(["--path", str(path)]) == 1
+    err = capsys.readouterr().err
+    assert err.count("field 'timestamp' must be ISO 8601 with a time and UTC offset") == 2
+    assert err.count("does not match field 'date' 2026-12-22") == 2
+    assert "field 'timestamp' is not a real time: 2026-12-22T25:00:00Z" in err
+
+
+def test_empty_director_optional_field_exits_non_zero(tmp_path, capsys):
+    path = _write(tmp_path, [_line(actor="  "), _line(timestamp="", action="")])
+    assert validator.main(["--path", str(path)]) == 1
+    err = capsys.readouterr().err
+    assert "field 'actor' must be a non-empty string when present" in err
+    assert "field 'timestamp' must be a non-empty string when present" in err
+    assert "field 'action' must be a non-empty string when present" in err
+
+
+def test_secret_like_actor_exits_non_zero(tmp_path, capsys):
+    path = _write(tmp_path, [_line(actor="sk-abcdef123456")])
+    assert validator.main(["--path", str(path)]) == 1
+    assert "field 'actor' looks like it contains a secret" in capsys.readouterr().err

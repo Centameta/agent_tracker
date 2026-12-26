@@ -1,8 +1,8 @@
 # Active Schedules & Routines
 
 Hermes cron jobs for profile `default` on this node, regenerated from live
-`/opt/data/cron/jobs.json` on **2026-12-24 02:30 UTC** (12 jobs, `updated_at`
-`2026-12-24T02:30:06Z`). All schedules are in **UTC** (every job carries
+`/opt/data/cron/jobs.json` on **2026-12-26 11:43 UTC** (13 jobs, `updated_at`
+`2026-12-26T11:42:33Z`). All schedules are in **UTC** (every job carries
 `timezone: UTC`; the scheduler timezone is `UTC`). PST = UTC-8, PDT = UTC-7.
 
 ## Job table
@@ -13,10 +13,11 @@ Hermes cron jobs for profile `default` on this node, regenerated from live
 | `173533a81db1` | Drive pull (Hermes mirror) | `15 6 * * *` | daily 06:15 | 22:15 (prev day) / 23:15 | No-agent script | `script: pull_drive.py` | `local` | 1 (`LIST_CHANGES` idle tick); ~24-call folder refresh once per week (`PULL_DRIVE_FOLDER_REFRESH_HOURS=168`); +1 per new/changed file | `/opt/data/state/pull-drive.lock` (`RunLock`, non-blocking, 30 min stale steal) | exit 3 on connector error → `last_failure` + `cron_incidents`; 429/`DAILY_LIMIT_REACHED` → `SKIPPED_QUOTA`, no retry storm; log `hermes_one/logs/pull_drive.log` |
 | `f46459e995a7` | Lessons/decisions log Drive backup (end of day) | `50 23 * * *` | daily 23:50 | 15:50 / 16:50 | **No-agent script** | `script: lessons_push.py` (covers `lessons.jsonl`, `decisions.jsonl`, `health.jsonl` + both READMEs) | `local` | 1 folder `FIND_FILE` listing when unchanged (skip); +1 `EDIT_FILE`/`CREATE_FILE_FROM_TEXT` + 1 readback `FIND_FILE` per changed file; retries an empty listing | `/opt/data/state/lessons-push.lock` (`RunLock`, non-blocking, 25 min stale steal) | exit 1 refused (invalid lessons/decisions/health log, no Drive call), 2 local log missing, 3 Drive error, 75 rate limited; quota pre-check exits 0 with `SKIPPED_*`; log `hermes_one/logs/lessons_push.log`; backups `hermes_one/backups/lessons/` (newest 20 per file) |
 | `809a95ac3936` | Daily agent records maintenance | `40 22 * * *` | daily 22:40 | 14:40 / 15:40 | **No-agent script** | `script: records_maintenance.py` (memory, `decisions.jsonl`, `lessons.jsonl`, `health.jsonl`, reference docs) | `local` | 0 (local files only; the 23:50 UTC backup cron pushes afterward) | pre-change backups in `hermes_one/backups/records-maintenance/`; atomic writes preserve line order | exit 0 run complete and logs valid, 1 a JSONL log still invalid (schema error left untouched), 2 usage/I/O; report `hermes_one/reports/maintenance/records_maintenance_<YYYY-MM-DD>.md`; `--dry-run` for manual checks |
+| `4d991337313c` | Director daily decision summary | `30 8 * * *` | daily 08:30 | 00:30 / 01:30 | **No-agent script** | `script: director_daily_summary.py` (reads `decisions.jsonl` for the last complete UTC day) | `push,bot-chat:default` | 0 (local file only) | Hermes per-job run guard + direct digest write | exit 1 invalid log line (nothing written), 2 unreadable log or bad `--day` → `cron_incidents`; stdout = the digest; output `hermes_one/reports/director/daily_decisions_<day>.md`; `--day`, `--no-write`, `--json` for manual checks |
 | `8d548e868aab` | Kanban inbox ingestion | `20 * * * *` | hourly at :20 | :20 every hour | Agent + pre-run script | `script: inbox_precheck.py` (wake gate) + skill `drive-kanban-inbox` | `inbox` | 1 (`FIND_FILE` listing) when empty — agent skipped; 3–4 per pending `.md` file when it wakes | `/opt/data/state/inbox-precheck.lock` (pre-run `RunLock`) + per-run `inbox_state.py` lock `/opt/data/state/drive-inbox-state.json` | pre-run non-zero exit → tick recorded failed, agent not spawned; `[CRON_FAILURE]` first line on agent errors; 3-strike quarantine to `rejected/`; log `hermes_one/logs/inbox_precheck.log` + `drive_inbox.log` |
 | `35318e83e806` | Kanban board triage | `5 */2 * * *` | every 2 h at :05 | 22:05 (prev day) / 23:05 … | Agent | skills `kanban-board-triage`, `hermes-kanban-task-management`, `github` | `inbox` | 0 (no Drive prompt; `gh`/git only) | Hermes per-job run guard (non-blocking: a second tick logs `Job '…' already running — skipping`) + fire claim in `jobs.json` | provider errors recorded in `cron/usage_audit.jsonl` + `executions.db`; `cron_incidents` on repeated failures |
 | `bf06eea8ca08` | News for daystart | `0 8 * * 1-5` | weekdays 08:00 | 00:00 / 01:00 | Agent | none (prompt; web search watchlist) | `push,bot-chat:default` | 0 | Hermes per-job run guard | failure delivered to `deliver` target; `failure_streak`/`cron_incidents` |
-| `151b2cce08f6` | Morning briefing | `45 8 * * *` — **PAUSED** 2026-12-21 04:35 UTC | would be daily 08:45 | 00:45 / 01:45 | Agent | none (prompt; calendar/weather/mail — connectors not connected) | `push,bot-chat:default` | 0 (paused; previously attempted unconnected calendar/mail connectors) | n/a while paused | paused (`enabled=false`, `state=paused`); resume with `hermes cron resume 151b2cce08f6` |
+| `151b2cce08f6` | Morning briefing | `45 8 * * *` — active again (was paused 2026-12-21, live `state: scheduled`, last run 2026-12-26 08:47 ok) | daily 08:45 | 00:45 / 01:45 | Agent | none (prompt; calendar/weather/mail — connectors not connected) | `push,bot-chat:default` | 0 | Hermes per-job run guard | failure delivered to `deliver` target; `failure_streak`/`cron_incidents`; pause/resume with `hermes cron pause\|resume 151b2cce08f6` |
 | `ea0aeb679760` | Daily system report | `0 9 * * *` | daily 09:00 | 01:00 / 02:00 | **No-agent script** | `script: system_report_collect.py` (`--mode daily`, last complete UTC day) | `push,bot-chat:default` | **0** (reporting never imports the Drive connector; local ledger/DBs only) | Hermes per-job run guard + atomic snapshot/report writes | non-zero exit → `cron_incidents`; script stdout = the ≤1-screen report; outputs `hermes_one/reports/{snapshots,daily}/…` + `issue_state.json` + `state/system_report_heartbeat.json` |
 | `e314bc598be1` | system-report-weekly | `0 10 * * 1` | Mondays 10:00 | 02:00 / 03:00 | Agent + pre-run script | `script: system_report_weekly_diff.py` (prints `weekly_diff_<day>.json`) → lean turn writes `reports/weekly/system_report_<day>.md` | `push,bot-chat:default` | **0** (reads the local diff JSON + `known_issues.txt` only) | Hermes per-job run guard | pre-run non-zero exit → tick failed, agent not spawned; agent reads only the diff JSON |
 | `3d13d38bb144` | Monthly system needs check | `0 11 1 * *` | monthly, 1st 11:00 | 03:00 / 04:00 | Agent | skill `hermes-kanban-task-management` | `inbox` | 0 | Hermes per-job run guard | failure delivered to `inbox`; idempotency key `system-needs-check-MONTH` prevents duplicate cards |
@@ -31,7 +32,8 @@ paused briefing would have used `:45`. **No two LLM jobs share
 an (hour, minute) slot**, so the provider's `HTTP 429: subscription allows 1
 request at a time` guard is not provoked by simultaneous fires. Script jobs
 (`01:00` pre-flight, `09:00` daily system report, `06:15` daily Drive pull,
-`22:40` daily records maintenance, `23:50` daily lessons-log backup) use no LLM requests. A job that overruns into
+`08:30` Director daily decision summary, `22:40` daily records maintenance,
+`23:50` daily lessons-log backup) use no LLM requests. A job that overruns into
 the next slot is the only remaining collision source — the per-job run guard
 prevents same-job stacking, and the triage cadence (`*/2`) leaves 115 minutes
 between ticks.
@@ -92,6 +94,20 @@ between ticks.
   memory entries `[INACTIVE <date>: ...]`; lines are never deleted or reordered.
   Ambiguous findings are left untouched in
   `hermes_one/reports/maintenance/records_maintenance_<YYYY-MM-DD>.md`.
+- **Director decision logging and daily owner summary:** the Director logs
+  every decision (task created, priority changed, plan changed, other) with
+  `helpers/scripts/director_log_decision.py`, which appends to
+  `/opt/data/hermes_one/reference/decisions.jsonl` with `timestamp` (ISO 8601
+  UTC), `actor` (`director`), `action`, and its `why`; those are optional log
+  fields, so older lines stay valid and unchanged (legacy Director lines start
+  with `Director:` and still count). Cron `4d991337313c`
+  (`director_daily_summary.py`, daily 08:30 UTC, no agent,
+  `deliver: push,bot-chat:default`) renders the previous UTC day's Director
+  decisions in plain language for the owner, writes
+  `hermes_one/reports/director/daily_decisions_<YYYY-MM-DD>.md`, and exits 1
+  without writing when the log has an invalid line. The 23:50 UTC backup pushes
+  the updated log and `decisions-and-health-README.md` to Drive
+  `Hermes/reference/`.
 - **Local report ownership:** cron `ea0aeb679760` owns
   `/opt/data/hermes_one/reports/daily/` (`daily_system_<YYYY-MM-DD>.md` +
   `reports/snapshots/<YYYY-MM-DD>.json`); cron `e314bc598be1` owns
