@@ -167,6 +167,7 @@ python3 /opt/data/scripts/decisions_validate.py
 - The log stores a date but no time, and has no field for who decided. Until
   `t_456275ca` settles that, start the decision text with `Director:`.
 - The owner also gets a short daily summary. `t_456275ca` builds it.
+- Director decisions: one step with `helpers/scripts/director_log_decision.py` (appends an `actor: director` record with `timestamp`, `actor`, `action` and `why` to `decisions.jsonl`); the daily owner digest is `helpers/scripts/director_daily_summary.py` via cron `4d991337313c`.
 
 ## 7. Not built yet
 
