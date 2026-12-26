@@ -94,6 +94,10 @@ HERMES_HOME=/opt/data python3 /opt/data/scripts/board_query.py stats
 HERMES_HOME=/opt/data hermes cron list                   # the live routines
 ```
 
+Run the helper tests with a clean environment (`env -i PATH="$PATH" HOME=/opt/data
+HERMES_HOME=/opt/data TMPDIR="$TMPDIR" ...`). Otherwise one inbox test fails in a
+card worker's shell.
+
 ## 5. How the board works
 
 Columns: `triage`, `todo`, `scheduled`, `ready`, `running`, `blocked`,
