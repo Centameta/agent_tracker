@@ -45,6 +45,7 @@ DEFAULT_LOG_NAMES = (
     "inbox_precheck.log",
     "quota_guard.log",
     "lessons_push.log",
+    "director_wake.log",
 )
 
 

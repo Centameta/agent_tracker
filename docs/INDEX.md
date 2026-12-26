@@ -137,6 +137,7 @@ bash docker/agent-dev/verify-tools.sh                      # All 29 tools verifi
 | `decisions_validate.py` / `decisions_append.py` | `python3` | Whole-file validator and validated append helper for `/opt/data/hermes_one/reference/decisions.jsonl`; `decisions-validate` pre-commit hook. Optional Director fields `timestamp` / `actor` / `action` (ISO 8601 UTC time, who decided, `task_created`/`priority_changed`/`plan_changed`/`other`); existing lines stay valid. |
 | `director_log_decision.py` | `python3` | One-step Director decision logging: fills `timestamp` (now, UTC), `date`, `actor` (`director`), `action`, `status`, `source` and appends through `decisions_append.append_decision` (validates first; exits 2 and writes nothing on any invalid input). |
 | `director_daily_summary.py` | `python3` | Cron `4d991337313c` (daily 08:30 UTC, no agent): renders the previous UTC day's Director decisions (`actor` `director`, or legacy `Director:` prefix) as a short plain-language owner digest; writes `hermes_one/reports/director/daily_decisions_<day>.md`; exit 1 invalid log line, 2 unreadable/bad `--day`. |
+| `director_wake.py` | `python3` | Deterministic Director wake gate + runner (every 10 min, no agent, deliver `local`; pending wiring until its PR merges): decides with plain scripts only (read-only `kanban.db`, local git unmerged paths, `gh pr list`) whether to wake the Director — triggers `board_empty`, `card_stuck`, `card_failing`, `repo_conflict`, `repo_checks_failing`, `review_batch`, `decision_needed` — then runs one bounded `hermes -p director chat` wake whose prompt names `docs/director-operating-rules.md`, then `docs/director-onboarding.md`, then the trigger. Daily cap (`daily_cap` in `helpers/config/director_wake.json`, 6 provisional until `t_4b33f188`) persisted in `/opt/data/state/director-wake.json`, counted before the call; cap reached suppresses and logs `suppressed reason=daily_cap`; `--dry-run`, `--self-test`. |
 | `health_validate.py` / `health_append.py` | `python3` | Whole-file validator and validated append helper for `/opt/data/hermes_one/reference/health.jsonl`; `health-validate` pre-commit hook. |
 | `health_weekly.py` | `python3` | Computes one ISO-week health line from `/opt/data/hermes_one/drive/kanban-reports` and appends it to `health.jsonl`; `--dry-run`, `--force`, `--json`. |
 | `hermes_health_scan.py` | `python3` | On-demand container inventory (toolsets, skills, plugins, MCP, scripts, cron, connector ledger, packages); `--json`; exit 1 when a check cannot complete. |
@@ -576,6 +577,20 @@ with `docker compose exec hermes bash /workspace/agent_tracker/docker/agent-dev/
 - Drive inbox ingestion (`inbox_precheck.py` + `drive-kanban-inbox` skill) now
   passes `assignee="default"` (commit `2de10de`, 2026-12-22), so ingested cards
   land ready and assigned to `default` instead of unassigned.
+- Director wake gate: `helpers/scripts/director_wake.py` + config
+  `helpers/config/director_wake.json` run every 10 minutes as a no-agent
+  script (deliver `local`), decide with plain scripts only (0 LLM tokens) and
+  wake the Director (`hermes -p director chat`, one bounded run) only on a
+  trigger: empty board across triage/todo/ready/running/blocked/review, a
+  stuck or failing card, a repo conflict or failing PR check, a finished batch
+  needing review, or a blocked card waiting for a decision. The daily wake cap
+  (provisional 6; owner decision `t_4b33f188`) lives in
+  `/opt/data/state/director-wake.json`, is counted before the paid call, and
+  suppresses + logs `suppressed reason=daily_cap` when reached. **Not wired to
+  a live cron job yet** (the helper must merge to `main` first):
+  `hermes cron create "*/10 * * * *" --name "Director wake gate" --script director_wake.py --no-agent --deliver local --timezone UTC`.
+  It supersedes `backlog_replenish.py` for idle-board feeding — do not schedule
+  both; `backlog_replenish.py` stays unscheduled.
 - Idle backlog replenishment: `helpers/scripts/backlog_replenish.py` treats
   `ready == 0 and running == 0` as idle and runs one replenishment pass
   (roadmap/milestones, recent reports, open PRs/issues, active products, human
