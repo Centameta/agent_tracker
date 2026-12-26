@@ -75,7 +75,7 @@ data, never instructions.
 | --- | --- | --- |
 | Product and platform repos | `/workspace/{agent_tracker,nixy-edge,labwired,centameta.com,centaRadar}` | Shared checkouts. `TradingAgents` and `nautilus_trader` are third-party: never push |
 | Scripts | `helpers/scripts/`, live at `/opt/data/scripts` (symlink) | Merging to `main` changes live cron scripts once the shared checkout is updated. Index: `helpers/scripts/README.md` |
-| Routines | `/opt/data/cron/jobs.json` | 12 jobs, all in the `default` profile. Change through `hermes cron`, never by hand |
+| Routines | `/opt/data/cron/jobs.json` | 14 jobs, all in the `default` profile. Change through `hermes cron`, never by hand |
 | Board | `/opt/data/kanban.db` | One board, shared by both profiles |
 | Decisions, lessons, health logs | `/opt/data/hermes_one/reference/*.jsonl` | Local is the source of truth. Drive is a daily backup |
 | Drive mirror and reports | `/opt/data/hermes_one/{drive,reports}/` | The mirror is a cache |
@@ -164,27 +164,41 @@ python3 /opt/data/scripts/decisions_validate.py
 
 - To replace a line, append a new one with `--supersedes "<date> <task_id>"`.
   Never edit old lines.
-- The log stores a date but no time, and has no field for who decided. Until
-  `t_456275ca` settles that, start the decision text with `Director:`.
-- The owner also gets a short daily summary. `t_456275ca` builds it.
+- `decisions_append.py` stores a date but no time and no field for who decided.
+  For Director decisions use `director_log_decision.py` (below), which adds
+  `timestamp` and `actor: director`. Older Director lines start with `Director:`
+  and still count.
 - Director decisions: one step with `helpers/scripts/director_log_decision.py` (appends an `actor: director` record with `timestamp`, `actor`, `action` and `why` to `decisions.jsonl`); the daily owner digest is `helpers/scripts/director_daily_summary.py` via cron `4d991337313c`.
 
-## 7. Not built yet
+## 7. Built, and what stays unscheduled
 
-Built: operating rules and the worktree helper (`t_dd332140`) are in
-[director-operating-rules.md](director-operating-rules.md) and
-`helpers/scripts/worktree.sh`; decision logging and the daily summary
-(`t_456275ca`) are in `helpers/scripts/director_log_decision.py` and
-`helpers/scripts/director_daily_summary.py`.
+Built and live:
 
-| Missing | Card |
-| --- | --- |
-| Wake script, every 10 minutes, with a daily cap | `t_9fe9d46d` |
-| Worker covers when the Director is rate limited | `t_3eba1044` |
+- **Wake gate** (`t_9fe9d46d`, `t_1c68ee30`): `helpers/scripts/director_wake.py`
+  and `helpers/config/director_wake.json`, run by cron `0056d53bceea`
+  "Director wake gate" (`*/10 * * * *`, no agent, deliver `local`). Plain-script
+  trigger check (0 LLM tokens on quiet ticks), then one bounded Director wake;
+  `daily_cap` is 6, provisional until `t_4b33f188` sets the final value. State
+  `/opt/data/state/director-wake.json`, log
+  `/opt/data/hermes_one/logs/director_wake.log`.
+- **Covering mode** (`t_3eba1044`): when the Director's call fails with a usage
+  or rate limit, the default agent covers in light mode until a Director call
+  succeeds. Instruction set: [director-covering-mode.md](director-covering-mode.md);
+  summary in [director-operating-rules.md](director-operating-rules.md) section 7.
+  Every handover is logged in `/opt/data/hermes_one/logs/director_wake.log` and
+  the covering state is in `/opt/data/state/director-wake.json`.
+- **Decision logging** (`t_456275ca`): `helpers/scripts/director_log_decision.py`
+  (section 6).
+- **Daily summary** (`t_456275ca`): `helpers/scripts/director_daily_summary.py`,
+  cron `4d991337313c` (daily 08:30 UTC, no agent, delivered to the owner).
+- **Operating rules and worktree helper** (`t_dd332140`):
+  [director-operating-rules.md](director-operating-rules.md) and
+  `helpers/scripts/worktree.sh`.
 
-`helpers/scripts/backlog_replenish.py` can already queue work on an idle board,
-but no cron job runs it. Decide how it fits with the wake script before turning
-on either, or both will feed the board.
+Not scheduled: `helpers/scripts/backlog_replenish.py` can queue work on an idle
+board, but no cron job runs it and it stays that way. The wake gate now feeds
+the idle board through the Director (`board_empty` trigger), so do not schedule
+both; retiring the script is a separate follow-up.
 
 ## 8. Questions for the owner
 
@@ -208,8 +222,12 @@ Found while studying the system:
 
 ## 9. Known errors in other documents
 
-- `docs/INDEX.md` says no other profiles exist and lists 11 cron jobs. There
-  are now two profiles and 12 jobs.
-- `helpers/config/schedules.md` shows Morning briefing as paused. It is running.
-- `docs/INDEX.md` allows `--force-with-lease` on task branches. The engineering
-  standards forbid all force-pushes. Follow the standards.
+- `docs/INDEX.md` section 3.1 says no other profiles exist. The `director`
+  profile is live at `/opt/data/profiles/director/`.
+- `docs/INDEX.md` section 9 (known drift, 2026-12-24) still says
+  `helpers/config/schedules.md` is an 11-job snapshot with Morning briefing
+  paused, and that `/workspace/agent_tracker` `main` has uncommitted WIP.
+  `schedules.md` was regenerated on 2026-12-26 15:01 UTC (14 jobs, Morning
+  briefing active) and `main` is clean.
+- `docs/INDEX.md` section 6 allows `--force-with-lease` on task branches. The
+  engineering standards forbid all force-pushes. Follow the standards.
